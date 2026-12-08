@@ -5,7 +5,7 @@ Aplikasi Point of Sale (POS) & Member Loyalty System **Rock Pizza** versi web re
 ## Perilaku Otomatis Berdasarkan Perangkat
 
 - **Dibuka di HP / Smartphone (Mobile Browser)**:
-  - Secara otomatis hanya menampilkan opsi **Masuk sebagai Member** (Login & Pendaftaran Member Baru) beserta seluruh fitur Dashboard Member (`Tukar Poin`, `Riwayat Voucher`, `Riwayat Pesanan`, `Daftar Menu`).
+  - Secara otomatis hanya menampilkan opsi **Masuk sebagai Member** (Login & Pendaftaran Member Baru) beserta seluruh fitur Dashboard Member (`Tukar Poin`, `Riwayat Voucher`, `Riwayat Pesanan`, `Daftar Menu`)
   - Opsi login maupun halaman Kasir dan Pengelola disembunyikan dan diblokir oleh backend API.
 - **Dibuka di Browser PC / Laptop**:
   - Menampilkan seluruh fitur lengkap persis seperti aplikasi desktop sebelumnya:
