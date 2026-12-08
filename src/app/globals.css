@@ -1,0 +1,59 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html,
+  body {
+    font-family: "Segoe UI", system-ui, -apple-system, Arial, sans-serif;
+    background-color: #FAF6F0;
+    color: #2C1810;
+  }
+
+  html.dark,
+  html.dark body {
+    background-color: #16110F;
+    color: #FAF3EA;
+  }
+}
+
+@layer components {
+  .rp-card {
+    @apply rounded-[14px] border-[1.2px] border-[#E4D6C4] bg-white shadow-[0_3px_12px_rgba(61,22,10,0.05)] dark:border-[#3D2F27] dark:bg-[#211A16] dark:shadow-[0_4px_18px_rgba(0,0,0,0.42)];
+  }
+
+  .rp-input {
+    @apply rounded-[7px] border border-[#D9C8B4] bg-[#FDFBF7] px-2.5 py-1.5 text-[13px] text-[#2C1810] placeholder-[#9A8272] outline-none transition focus:border-[#D9321F] focus:bg-white dark:border-[#4D3C33] dark:bg-[#2D231E] dark:text-[#FAF3EA] dark:placeholder-[#9C8678] dark:focus:border-[#F7C644] dark:focus:bg-[#352923];
+  }
+
+  .rp-readonly {
+    @apply rounded-[7px] border border-[#DFCEBA] bg-[#F1E7DA] px-2.5 py-1.5 text-[13px] font-bold text-[#4A2516] outline-none dark:border-[#4B3A31] dark:bg-[#332721] dark:text-[#F2E2D0];
+  }
+}
+
+/* Custom warm scrollbar matching original style.css */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #D3BFA8;
+  border-radius: 6px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #BA9E80;
+}
+
+html.dark ::-webkit-scrollbar-thumb {
+  background: #4E3C32;
+}
+
+html.dark ::-webkit-scrollbar-thumb:hover {
+  background: #6E5547;
+}

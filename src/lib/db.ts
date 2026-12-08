@@ -1,0 +1,81 @@
+import { Pool, type PoolClient, type QueryResult, type QueryResultRow } from 'pg';
+
+declare global {
+  // eslint-disable-next-line no-var
+  var __rockPizzaPgPool: Pool | undefined;
+}
+
+function createPool(): Pool {
+  if (process.env.DATABASE_URL) {
+    return new Pool({
+      connectionString: process.env.DATABASE_URL,
+      ssl: { rejectUnauthorized: false },
+      max: 5,
+      idleTimeoutMillis: 20_000,
+      connectionTimeoutMillis: 10_000,
+      keepAlive: true,
+    });
+  }
+
+  return new Pool({
+    host: process.env.DB_HOST || 'aws-1-ap-southeast-1.pooler.supabase.com',
+    port: Number(process.env.DB_PORT || 5432),
+    database: process.env.DB_NAME || 'postgres',
+    user: process.env.DB_USER || 'postgres.shbfmibdhhgfudpcookh',
+    password: process.env.DB_PASSWORD || 'PBOserubangetLOH:3!',
+    ssl: { rejectUnauthorized: false },
+    max: 5,
+    idleTimeoutMillis: 20_000,
+    connectionTimeoutMillis: 10_000,
+    keepAlive: true,
+  });
+}
+
+export function getPool(): Pool {
+  if (!globalThis.__rockPizzaPgPool) {
+    globalThis.__rockPizzaPgPool = createPool();
+  }
+  return globalThis.__rockPizzaPgPool;
+}
+
+export async function query<T extends QueryResultRow = QueryResultRow>(
+  sql: string,
+  params: unknown[] = []
+): Promise<QueryResult<T>> {
+  return getPool().query<T>(sql, params);
+}
+
+export async function withTransaction<T>(
+  fn: (client: PoolClient) => Promise<T>
+): Promise<T> {
+  const client = await getPool().connect();
+  try {
+    await client.query('BEGIN');
+    const result = await fn(client);
+    await client.query('COMMIT');
+    return result;
+  } catch (error) {
+    try {
+      await client.query('ROLLBACK');
+    } catch {
+      // ignore rollback error
+    }
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+export function nullableString(value?: string | null): string | null {
+  if (value == null) return null;
+  const trimmed = value.trim();
+  if (!trimmed || trimmed === '-') return null;
+  return trimmed;
+}
+
+export function nullablePositiveInt(value?: number | null): number | null {
+  if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
+    return Math.trunc(value);
+  }
+  return null;
+}
