@@ -44,7 +44,7 @@ interface NavTab {
 interface DashboardShellProps {
   session: SessionState;
   onUpdateMember: (updated: MemberDTO) => void;
-  onAdoptKasirToken?: (token: string) => void;
+  onSessionInvalidated?: () => void;
   onLogout: () => void;
   onShowAlert: (title: string, msg: string) => void;
   onOpenDialog: (config: DialogConfig) => void;
@@ -53,7 +53,7 @@ interface DashboardShellProps {
 export function DashboardShell({
   session,
   onUpdateMember,
-  onAdoptKasirToken,
+  onSessionInvalidated,
   onLogout,
   onShowAlert,
   onOpenDialog,
@@ -96,9 +96,10 @@ export function DashboardShell({
     let disposed = false;
     const controller = new AbortController();
     const unloadSentRef = { current: false };
+    const invalidatedRef = { current: false };
 
     const sendHeartbeat = () => {
-      if (disposed) return;
+      if (disposed || invalidatedRef.current) return;
       void fetch('/api/auth/status', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -110,14 +111,10 @@ export function DashboardShell({
         signal: controller.signal,
       })
         .then((res) => (res.ok ? res.json() : null))
-        .then((data: { active?: boolean; sessionToken?: string } | null) => {
-          if (
-            !disposed &&
-            data?.active &&
-            data.sessionToken &&
-            data.sessionToken !== sessionToken
-          ) {
-            onAdoptKasirToken?.(data.sessionToken);
+        .then((data: { ok?: boolean; active?: boolean } | null) => {
+          if (!disposed && data && data.ok && data.active === false) {
+            invalidatedRef.current = true;
+            onSessionInvalidated?.();
           }
         })
         .catch(() => {});
@@ -137,7 +134,7 @@ export function DashboardShell({
     };
 
     const sendOfflineUnload = () => {
-      if (unloadSentRef.current) return;
+      if (unloadSentRef.current || invalidatedRef.current) return;
       unloadSentRef.current = true;
       const payload = JSON.stringify({
         username: kasirUsername,
@@ -187,7 +184,7 @@ export function DashboardShell({
       window.removeEventListener('pagehide', sendOfflineUnload);
       window.removeEventListener('pageshow', handlePageShow);
     };
-  }, [session.kasir?.username, session.kasir?.sessionToken, onAdoptKasirToken]);
+  }, [session.kasir?.username, session.kasir?.sessionToken, onSessionInvalidated]);
 
   // Broadcast Kasir tab lifecycle & respond to Customer Display pings
   useEffect(() => {

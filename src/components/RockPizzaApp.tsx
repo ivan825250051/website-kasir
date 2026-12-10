@@ -53,7 +53,7 @@ export function RockPizzaApp({ initialIsMobilePhone }: RockPizzaAppProps) {
     }
   }, [session]);
 
-  const persistSession = (next: SessionState | null) => {
+  const persistSession = useCallback((next: SessionState | null) => {
     setSession(next);
     try {
       if (next) {
@@ -64,7 +64,7 @@ export function RockPizzaApp({ initialIsMobilePhone }: RockPizzaAppProps) {
     } catch {
       // ignore storage errors
     }
-  };
+  }, []);
 
   const handleLoginSuccess = (next: SessionState) => {
     if (isMobilePhone && next.role !== 'MEMBER') {
@@ -93,22 +93,11 @@ export function RockPizzaApp({ initialIsMobilePhone }: RockPizzaAppProps) {
     });
   }, []);
 
-  const handleAdoptKasirToken = useCallback((token: string) => {
-    if (!token) return;
-    setSession((prev) => {
-      if (!prev || !prev.kasir || prev.kasir.sessionToken === token) return prev;
-      const next: SessionState = {
-        ...prev,
-        kasir: { ...prev.kasir, sessionToken: token },
-      };
-      try {
-        window.sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(next));
-      } catch {
-        // ignore storage errors
-      }
-      return next;
-    });
-  }, []);
+  const handleSessionInvalidated = useCallback(() => {
+    clearVoiceQueue();
+    closeCustomerDisplayWindow({ resetState: true });
+    persistSession(null);
+  }, [persistSession]);
 
   const handleLogout = async () => {
     const kasirUsername = session?.kasir?.username;
@@ -181,7 +170,7 @@ export function RockPizzaApp({ initialIsMobilePhone }: RockPizzaAppProps) {
         <DashboardShell
           session={session}
           onUpdateMember={handleUpdateMember}
-          onAdoptKasirToken={handleAdoptKasirToken}
+          onSessionInvalidated={handleSessionInvalidated}
           onLogout={() => void handleLogout()}
           onShowAlert={showAlert}
           onOpenDialog={openDialog}

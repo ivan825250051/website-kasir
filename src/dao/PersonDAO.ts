@@ -82,17 +82,19 @@ export class PersonDAO {
   public async reapStaleKasirSessions(): Promise<void> {
     await this.ensureHeartbeatTable();
     await query(`
+      WITH stale AS (
+        UPDATE public.kasir_session_heartbeat
+           SET is_logged_out = true,
+               unloaded_at = COALESCE(unloaded_at, NOW())
+         WHERE is_logged_out = false
+           AND unloaded_at IS NULL
+           AND last_seen < NOW() - INTERVAL '90 seconds'
+         RETURNING username
+      )
       UPDATE public.kasir k
          SET status_login = false
-       WHERE COALESCE(k.status_login, false) = true
-         AND NOT EXISTS (
-           SELECT 1
-             FROM public.kasir_session_heartbeat h
-            WHERE h.username = LOWER(TRIM(k.username))
-              AND h.is_logged_out = false
-              AND (h.unloaded_at IS NULL OR h.unloaded_at >= NOW() - INTERVAL '5 seconds')
-              AND h.last_seen >= NOW() - INTERVAL '90 seconds'
-         )
+        FROM stale s
+       WHERE LOWER(TRIM(k.username)) = s.username
     `);
   }
 
@@ -100,7 +102,7 @@ export class PersonDAO {
     usernameInput: string,
     passwordInput: string
   ): Promise<KasirDTO | null> {
-    await this.ensureHeartbeatTable();
+    await this.reapStaleKasirSessions();
     return withTransaction(async (client) => {
       const cleanUser = usernameInput.trim();
       const res = await client.query<KasirRow>(
@@ -116,29 +118,27 @@ export class PersonDAO {
         return null;
       }
 
+      if (Boolean(row.status_login)) {
+        throw new Error(
+          `Akun '${row.username}' sedang aktif di perangkat lain!`
+        );
+      }
+
       const lowerDbUser = row.username.trim().toLowerCase();
-      const hbRes = await client.query<{ session_id: string }>(
-        `SELECT session_id
-           FROM public.kasir_session_heartbeat
-          WHERE username = LOWER($1)
-            AND is_logged_out = false
-            AND unloaded_at IS NULL
-            AND last_seen >= NOW() - INTERVAL '90 seconds'`,
+      const upd = await client.query(
+        `UPDATE public.kasir
+            SET status_login = true
+          WHERE LOWER(username) = LOWER($1)
+            AND COALESCE(status_login, false) = false`,
         [lowerDbUser]
       );
-
-      if (Boolean(row.status_login) && (hbRes.rowCount ?? 0) > 0) {
+      if ((upd.rowCount ?? 0) === 0) {
         throw new Error(
           `Akun '${row.username}' sedang aktif di perangkat lain!`
         );
       }
 
       const sessionToken = randomUUID();
-      await client.query(
-        `UPDATE public.kasir SET status_login = true
-         WHERE LOWER(username) = LOWER($1)`,
-        [lowerDbUser]
-      );
       await client.query(
         `INSERT INTO public.kasir_session_heartbeat
            (username, session_id, is_logged_out, unloaded_at, last_seen)
@@ -179,41 +179,54 @@ export class PersonDAO {
         [lowerUser]
       );
 
-      const hbRes = await client.query<{ session_id: string }>(
-        `SELECT session_id FROM public.kasir_session_heartbeat WHERE username = $1 FOR UPDATE`,
+      const hbRes = await client.query<{
+        session_id: string;
+        is_logged_out: boolean;
+      }>(
+        `SELECT session_id, is_logged_out
+           FROM public.kasir_session_heartbeat
+          WHERE username = $1
+          FOR UPDATE`,
         [lowerUser]
       );
       const hb = hbRes.rows[0];
 
-      if (hb && cleanToken && hb.session_id !== cleanToken) {
-        return;
-      }
-
-      if (reason === 'unload') {
-        if (hb) {
+      if (cleanToken) {
+        if (!hb || hb.session_id !== cleanToken || hb.is_logged_out) {
+          return;
+        }
+        if (reason === 'unload') {
           await client.query(
             `UPDATE public.kasir_session_heartbeat
                 SET unloaded_at = NOW(), last_seen = NOW()
               WHERE username = $1`,
             [lowerUser]
           );
+          await client.query(
+            `UPDATE public.kasir SET status_login = false WHERE LOWER(username) = $1`,
+            [lowerUser]
+          );
+        } else {
+          await client.query(
+            `UPDATE public.kasir_session_heartbeat
+                SET is_logged_out = true, unloaded_at = NOW(), last_seen = NOW()
+              WHERE username = $1`,
+            [lowerUser]
+          );
+          await client.query(
+            `UPDATE public.kasir SET status_login = false WHERE LOWER(username) = $1`,
+            [lowerUser]
+          );
         }
+        return;
+      }
+
+      if (hb && !hb.is_logged_out) {
         await client.query(
-          `UPDATE public.kasir SET status_login = false WHERE LOWER(username) = $1`,
+          `UPDATE public.kasir_session_heartbeat
+              SET is_logged_out = true, unloaded_at = NOW(), last_seen = NOW()
+            WHERE username = $1`,
           [lowerUser]
-        );
-      } else {
-        const finalToken = cleanToken || hb?.session_id || 'logged-out';
-        await client.query(
-          `INSERT INTO public.kasir_session_heartbeat
-             (username, session_id, is_logged_out, unloaded_at, last_seen)
-           VALUES ($1, $2, true, NOW(), NOW())
-           ON CONFLICT (username) DO UPDATE
-             SET session_id = EXCLUDED.session_id,
-                 is_logged_out = true,
-                 unloaded_at = NOW(),
-                 last_seen = NOW()`,
-          [lowerUser, finalToken]
         );
         await client.query(
           `UPDATE public.kasir SET status_login = false WHERE LOWER(username) = $1`,
@@ -234,27 +247,41 @@ export class PersonDAO {
       return { active: false };
     }
 
-    await this.ensureHeartbeatTable();
     await this.reapStaleKasirSessions();
+    const cleanToken = (sessionToken ?? '').trim();
+    if (!cleanToken) {
+      return { active: false };
+    }
 
     return withTransaction(async (client) => {
       const cleanUser = username.trim();
       const lowerUser = cleanUser.toLowerCase();
-      const cleanToken = (sessionToken ?? '').trim();
 
-      const kasirRes = await client.query<{ username: string }>(
-        `SELECT username FROM public.kasir WHERE LOWER(username) = $1 FOR UPDATE`,
+      const kasirRes = await client.query<{
+        username: string;
+        status_login: boolean;
+      }>(
+        `SELECT username, COALESCE(status_login, false) AS status_login
+           FROM public.kasir
+          WHERE LOWER(username) = $1
+          FOR UPDATE`,
         [lowerUser]
       );
       if ((kasirRes.rowCount ?? 0) === 0) {
         return { active: false };
       }
+      const kasirRow = kasirRes.rows[0];
 
       const hbRes = await client.query<{
         session_id: string;
         is_logged_out: boolean;
+        unloaded_at: Date | null;
+        can_resume_f5: boolean;
       }>(
-        `SELECT session_id, is_logged_out
+        `SELECT session_id,
+                is_logged_out,
+                unloaded_at,
+                (unloaded_at IS NOT NULL AND unloaded_at >= NOW() - INTERVAL '15 seconds') AS can_resume_f5
            FROM public.kasir_session_heartbeat
           WHERE username = $1
           FOR UPDATE`,
@@ -262,65 +289,50 @@ export class PersonDAO {
       );
       const hb = hbRes.rows[0];
 
-      if (cleanToken) {
-        if (hb) {
-          if (hb.session_id !== cleanToken) {
-            return { active: false };
-          }
-          if (hb.is_logged_out) {
-            await client.query(
-              `UPDATE public.kasir SET status_login = false WHERE LOWER(username) = $1`,
-              [lowerUser]
-            );
-            return { active: false };
-          }
+      if (!hb || hb.session_id !== cleanToken || hb.is_logged_out) {
+        return { active: false };
+      }
+
+      if (hb.unloaded_at === null) {
+        if (!Boolean(kasirRow.status_login)) {
           await client.query(
             `UPDATE public.kasir_session_heartbeat
-                SET last_seen = NOW(), unloaded_at = NULL
+                SET is_logged_out = true, unloaded_at = NOW()
               WHERE username = $1`,
             [lowerUser]
           );
-          await client.query(
-            `UPDATE public.kasir SET status_login = true WHERE LOWER(username) = $1`,
-            [lowerUser]
-          );
-          return { active: true, sessionToken: cleanToken };
+          return { active: false };
         }
-
         await client.query(
-          `INSERT INTO public.kasir_session_heartbeat
-             (username, session_id, is_logged_out, unloaded_at, last_seen)
-           VALUES ($1, $2, false, NULL, NOW())`,
-          [lowerUser, cleanToken]
-        );
-        await client.query(
-          `UPDATE public.kasir SET status_login = true WHERE LOWER(username) = $1`,
+          `UPDATE public.kasir_session_heartbeat
+              SET last_seen = NOW()
+            WHERE username = $1`,
           [lowerUser]
         );
         return { active: true, sessionToken: cleanToken };
       }
 
-      if (hb && hb.is_logged_out) {
+      if (!hb.can_resume_f5 || Boolean(kasirRow.status_login)) {
+        await client.query(
+          `UPDATE public.kasir_session_heartbeat
+              SET is_logged_out = true
+            WHERE username = $1`,
+          [lowerUser]
+        );
         return { active: false };
       }
 
-      const token = hb ? hb.session_id : randomUUID();
       await client.query(
-        `INSERT INTO public.kasir_session_heartbeat
-           (username, session_id, is_logged_out, unloaded_at, last_seen)
-         VALUES ($1, $2, false, NULL, NOW())
-         ON CONFLICT (username) DO UPDATE
-           SET session_id = EXCLUDED.session_id,
-               is_logged_out = false,
-               unloaded_at = NULL,
-               last_seen = NOW()`,
-        [lowerUser, token]
+        `UPDATE public.kasir_session_heartbeat
+            SET unloaded_at = NULL, last_seen = NOW()
+          WHERE username = $1`,
+        [lowerUser]
       );
       await client.query(
         `UPDATE public.kasir SET status_login = true WHERE LOWER(username) = $1`,
         [lowerUser]
       );
-      return { active: true, sessionToken: token };
+      return { active: true, sessionToken: cleanToken };
     });
   }
 
