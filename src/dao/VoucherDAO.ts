@@ -1,4 +1,4 @@
-import { nullableString, query, withTransaction } from '@/lib/db';
+import { nullableString, query, withTransaction } from '@/utils/db';
 import type { MemberDTO, MenuDTO, VoucherDTO } from '@/models/types';
 import { mapPelangganRow } from './PersonDAO';
 

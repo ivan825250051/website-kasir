@@ -1,6 +1,6 @@
 import { randomUUID } from 'crypto';
-import { nullablePositiveInt, query, withTransaction } from '@/lib/db';
-import { hashIfNeeded, verifyPassword } from '@/lib/password';
+import { nullablePositiveInt, query, withTransaction } from '@/utils/db';
+import { hashIfNeeded, verifyPassword } from '@/utils/password';
 import type { KasirDTO, MemberDTO } from '@/models/types';
 
 interface KasirRow {

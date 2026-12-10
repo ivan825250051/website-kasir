@@ -1,5 +1,5 @@
 import type { PoolClient } from 'pg';
-import { query, withTransaction } from '@/lib/db';
+import { query, withTransaction } from '@/utils/db';
 import type { MenuDTO } from '@/models/types';
 
 interface MenuRow {

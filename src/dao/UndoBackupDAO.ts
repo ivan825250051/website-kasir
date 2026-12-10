@@ -1,4 +1,4 @@
-import { nullablePositiveInt, nullableString, query, withTransaction } from '@/lib/db';
+import { nullablePositiveInt, nullableString, query, withTransaction } from '@/utils/db';
 import type {
   RecordBackupDTO,
   RecordBackupItemRow,

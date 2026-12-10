@@ -1,6 +1,6 @@
 import { headers } from 'next/headers';
-import { RockPizzaApp } from '@/components/RockPizzaApp';
-import { isMobilePhoneFromHeaders } from '@/lib/device';
+import { RockPizzaApp } from '@/views/pages/RockPizzaApp';
+import { isMobilePhoneFromHeaders } from '@/utils/device';
 
 export const dynamic = 'force-dynamic';
 
