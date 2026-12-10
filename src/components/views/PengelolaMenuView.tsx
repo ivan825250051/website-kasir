@@ -1,11 +1,13 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { ComboSelect, type ComboOption } from '@/components/ui/ComboSelect';
 import type { DialogConfig } from '@/components/ui/DialogModal';
+import { Icon } from '@/components/ui/Icon';
 import { NumberStepper } from '@/components/ui/NumberStepper';
 import { UndoRedoBar } from '@/components/ui/UndoRedoBar';
 import { useUndoRedo } from '@/hooks/useUndoRedo';
-import { SVG_PATHS, formatNumericString } from '@/lib/format';
+import { formatNumericString } from '@/lib/format';
 import type { MenuDTO, RecordBackupDTO } from '@/models/types';
 
 const KATEGORI_LIST = ['Pizza', 'PastaAndRice', 'Snack', 'Drink', 'Lainnya'];
@@ -29,6 +31,7 @@ interface EditableMenuRow {
 }
 
 interface PengelolaMenuViewProps {
+  isActive?: boolean;
   onShowAlert: (title: string, msg: string) => void;
   onOpenDialog: (config: DialogConfig) => void;
 }
@@ -42,11 +45,12 @@ function menuDtoToRow(m: MenuDTO, idx: number): EditableMenuRow {
         .filter(Boolean)
     : [];
   const normDaftar = parsedPaket.join(';');
-  const kat = !isPaket && m.kategori
-    ? KATEGORI_LIST.includes(m.kategori)
-      ? m.kategori
-      : 'Lainnya'
-    : '';
+  const kat =
+    !isPaket && m.kategori
+      ? KATEGORI_LIST.includes(m.kategori)
+        ? m.kategori
+        : 'Lainnya'
+      : '';
 
   return {
     rowKey: `menu-${m.id}-${idx}`,
@@ -68,18 +72,25 @@ function menuDtoToRow(m: MenuDTO, idx: number): EditableMenuRow {
 }
 
 export function PengelolaMenuView({
+  isActive = true,
   onShowAlert,
   onOpenDialog,
 }: PengelolaMenuViewProps) {
   const [rows, setRows] = useState<EditableMenuRow[]>([]);
+  // Saved Satuan options loaded from DB only (matching MenuTableController.java)
+  const [savedSatuanOptions, setSavedSatuanOptions] = useState<
+    { id: string; label: string }[]
+  >([]);
   const [search, setSearch] = useState('');
   const [statusInfo, setStatusInfo] = useState('');
   const [loading, setLoading] = useState(false);
 
-  const undoMgr = useUndoRedo(true);
+  const undoMgr = useUndoRedo(Boolean(isActive));
+  const { registerFlush, flushPending, pushAction, clearHistory } = undoMgr;
   const rowsRef = useRef<EditableMenuRow[]>(rows);
   rowsRef.current = rows;
 
+  const listContainerRef = useRef<HTMLDivElement | null>(null);
   const committedFieldRef = useRef<Map<string, string>>(new Map());
   const debounceTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(
     new Map()
@@ -111,8 +122,17 @@ export function PengelolaMenuView({
       const res = await fetch('/api/menus', { cache: 'no-store' });
       const data = (await res.json()) as { menus?: MenuDTO[]; error?: string };
       if (!res.ok) throw new Error(data.error || 'Gagal memuat menu');
-      const mapped = (data.menus ?? []).map((m, i) => menuDtoToRow(m, i));
+      const allMenus = data.menus ?? [];
+      setSavedSatuanOptions(
+        allMenus
+          .filter((m) => m.tipe !== 'Paket' && !m.id.toUpperCase().startsWith('P'))
+          .map((m) => ({ id: m.id, label: `${m.id} - ${m.nama}` }))
+      );
+
+      const mapped = allMenus.map((m, i) => menuDtoToRow(m, i));
       committedFieldRef.current.clear();
+      debounceTimersRef.current.forEach((t) => clearTimeout(t));
+      debounceTimersRef.current.clear();
       for (const r of mapped) {
         committedFieldRef.current.set(`${r.rowKey}:nama`, r.nama);
         committedFieldRef.current.set(`${r.rowKey}:harga`, r.harga);
@@ -136,17 +156,57 @@ export function PengelolaMenuView({
     };
   }, [refreshList]);
 
-  const satuanOptions = useMemo(() => {
-    return rows
-      .filter((r) => r.tipe === 'Satuan' && r.id.trim() !== '')
-      .map((r) => ({ id: r.id, label: `${r.id} - ${r.nama}` }));
-  }, [rows]);
+  const flushFieldCommit = useCallback(
+    (rowKey: string, field: 'nama' | 'harga' | 'deskripsi') => {
+      const commitKey = `${rowKey}:${field}`;
+      const timer = debounceTimersRef.current.get(commitKey);
+      if (timer) {
+        clearTimeout(timer);
+        debounceTimersRef.current.delete(commitKey);
+      }
+      const row = rowsRef.current.find((r) => r.rowKey === rowKey);
+      if (!row) return;
+      const currVal = row[field];
+      const prevVal = committedFieldRef.current.get(commitKey) ?? currVal;
+      if (prevVal === currVal) return;
+      committedFieldRef.current.set(commitKey, currVal);
+      pushAction({
+        undo: () => {
+          committedFieldRef.current.set(commitKey, prevVal);
+          setRows((prev) =>
+            prev.map((r) => (r.rowKey === rowKey ? { ...r, [field]: prevVal } : r))
+          );
+        },
+        redo: () => {
+          committedFieldRef.current.set(commitKey, currVal);
+          setRows((prev) =>
+            prev.map((r) => (r.rowKey === rowKey ? { ...r, [field]: currVal } : r))
+          );
+        },
+      });
+    },
+    [pushAction]
+  );
+
+  const flushAllDebounced = useCallback(() => {
+    const keys = Array.from(debounceTimersRef.current.keys());
+    for (const k of keys) {
+      const sep = k.lastIndexOf(':');
+      if (sep <= 0) continue;
+      const rowKey = k.slice(0, sep);
+      const field = k.slice(sep + 1) as 'nama' | 'harga' | 'deskripsi';
+      flushFieldCommit(rowKey, field);
+    }
+  }, [flushFieldCommit]);
+
+  useEffect(() => {
+    return registerFlush(flushAllDebounced);
+  }, [registerFlush, flushAllDebounced]);
 
   const setTextFieldWithUndo = (
     rowKey: string,
     field: 'nama' | 'harga' | 'deskripsi',
-    nextVal: string,
-    immediate = false
+    nextVal: string
   ) => {
     const commitKey = `${rowKey}:${field}`;
     if (!committedFieldRef.current.has(commitKey)) {
@@ -164,71 +224,28 @@ export function PengelolaMenuView({
     const existingTimer = debounceTimersRef.current.get(commitKey);
     if (existingTimer) clearTimeout(existingTimer);
 
-    const commitNow = () => {
-      debounceTimersRef.current.delete(commitKey);
-      const prevVal = committedFieldRef.current.get(commitKey) ?? '';
-      if (prevVal === nextVal) return;
-      committedFieldRef.current.set(commitKey, nextVal);
-      undoMgr.pushAction({
-        undo: () => {
-          committedFieldRef.current.set(commitKey, prevVal);
-          setRows((prev) =>
-            prev.map((r) =>
-              r.rowKey === rowKey ? { ...r, [field]: prevVal } : r
-            )
-          );
-        },
-        redo: () => {
-          committedFieldRef.current.set(commitKey, nextVal);
-          setRows((prev) =>
-            prev.map((r) =>
-              r.rowKey === rowKey ? { ...r, [field]: nextVal } : r
-            )
-          );
-        },
-      });
-    };
-
-    if (immediate) {
-      commitNow();
-    } else {
-      debounceTimersRef.current.set(commitKey, setTimeout(commitNow, 320));
-    }
+    debounceTimersRef.current.set(
+      commitKey,
+      setTimeout(() => {
+        flushFieldCommit(rowKey, field);
+      }, 320)
+    );
   };
 
-  const flushFieldCommit = (
-    rowKey: string,
-    field: 'nama' | 'harga' | 'deskripsi'
-  ) => {
-    const commitKey = `${rowKey}:${field}`;
-    const timer = debounceTimersRef.current.get(commitKey);
-    if (timer) {
-      clearTimeout(timer);
-      debounceTimersRef.current.delete(commitKey);
-    }
-    const row = rowsRef.current.find((r) => r.rowKey === rowKey);
-    if (!row) return;
-    const currVal = row[field];
-    const prevVal = committedFieldRef.current.get(commitKey) ?? currVal;
-    if (prevVal === currVal) return;
-    committedFieldRef.current.set(commitKey, currVal);
-    undoMgr.pushAction({
-      undo: () => {
-        committedFieldRef.current.set(commitKey, prevVal);
-        setRows((prev) =>
-          prev.map((r) => (r.rowKey === rowKey ? { ...r, [field]: prevVal } : r))
-        );
-      },
-      redo: () => {
-        committedFieldRef.current.set(commitKey, currVal);
-        setRows((prev) =>
-          prev.map((r) => (r.rowKey === rowKey ? { ...r, [field]: currVal } : r))
-        );
-      },
-    });
+  const focusRowField = (rowKey: string, field: string) => {
+    window.setTimeout(() => {
+      const el = document.querySelector<HTMLElement>(
+        `[data-row-key="${rowKey}"][data-field="${field}"]`
+      );
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        el.focus();
+      }
+    }, 30);
   };
 
   const handleTambahBaris = () => {
+    flushPending();
     setStatusInfo('');
     setSearch('');
     const newId = generateNextId('M', rowsRef.current);
@@ -256,7 +273,14 @@ export function PengelolaMenuView({
 
     setRows((prev) => [newRow, ...prev]);
 
-    undoMgr.pushAction({
+    window.requestAnimationFrame(() => {
+      if (listContainerRef.current) {
+        listContainerRef.current.scrollTop = 0;
+      }
+      focusRowField(newRow.rowKey, 'nama');
+    });
+
+    pushAction({
       undo: () => {
         setRows((prev) => prev.filter((r) => r.rowKey !== newRow.rowKey));
       },
@@ -268,19 +292,59 @@ export function PengelolaMenuView({
     });
   };
 
+  const findPaketUsingMenuInUi = (
+    targetRow: EditableMenuRow,
+    targetId: string
+  ): string[] => {
+    const cleanTarget = targetId.trim().toUpperCase();
+    if (!cleanTarget) return [];
+    const paketTerkait: string[] = [];
+    for (const r of rowsRef.current) {
+      if (r.rowKey === targetRow.rowKey) continue;
+      const rowId = r.id.trim();
+      const isPaket = r.tipe === 'Paket' || rowId.toUpperCase().startsWith('P');
+      if (!isPaket) continue;
+      for (const code of r.paketItems) {
+        const cleanCode = code.trim().toUpperCase();
+        if (cleanCode && cleanCode === cleanTarget) {
+          const namaPaket = r.nama.trim();
+          paketTerkait.push(`${rowId}${namaPaket ? ` (${namaPaket})` : ''}`);
+          break;
+        }
+      }
+    }
+    return paketTerkait;
+  };
+
   const handleDeleteRow = (row: EditableMenuRow) => {
     const labelNama = row.nama.trim() || '(Menu Baru)';
     const hargaFormatted = formatNumericString(row.harga);
-    const badgeText = `🍕  ${labelNama} (${row.id})${
+    const badgeText = `${labelNama} (${row.id})${
       hargaFormatted ? `  •  Rp ${hargaFormatted}` : ''
     }`;
 
     onOpenDialog({
       mode: 'DELETE',
       title: 'Hapus Menu Restoran?',
+      badgeIcon: 'PIZZA',
       badgeText,
       messageText: 'Apakah Anda yakin ingin menghapus menu tersebut?',
       onConfirm: async () => {
+        const targetId = row.originalId?.trim() || row.id.trim();
+        const isPaket =
+          row.tipe === 'Paket' || targetId.toUpperCase().startsWith('P');
+
+        if (!isPaket && targetId) {
+          const paketTerkait = findPaketUsingMenuInUi(row, targetId);
+          if (paketTerkait.length > 0) {
+            onShowAlert(
+              'Gagal Menghapus',
+              `Menu ${targetId} tidak dapat dihapus karena masih digunakan pada Menu Paket: ${paketTerkait.join(', ')}`
+            );
+            return;
+          }
+        }
+
         let backup: RecordBackupDTO | null = null;
         if (row.originalId) {
           try {
@@ -310,7 +374,7 @@ export function PengelolaMenuView({
         const snapshot = { ...row, paketItems: [...row.paketItems] };
         setRows((prev) => prev.filter((r) => r.rowKey !== row.rowKey));
 
-        undoMgr.pushAction({
+        pushAction({
           undo: async () => {
             if (backup && backup.existedInDb) {
               await fetch('/api/undo', {
@@ -341,74 +405,119 @@ export function PengelolaMenuView({
     });
   };
 
+  const showValidationError = (
+    rowKey: string,
+    field: string,
+    title: string,
+    msg: string
+  ) => {
+    onOpenDialog({
+      mode: 'ALERT',
+      title,
+      badgeText: msg,
+      onConfirm: () => focusRowField(rowKey, field),
+      onCancel: () => focusRowField(rowKey, field),
+    });
+  };
+
   const handleUpdateAll = () => {
+    flushPending();
     setStatusInfo('');
-    const currentRows = rowsRef.current;
-
-    for (const row of currentRows) {
-      const id = row.id.trim();
-      const nama = row.nama.trim();
-      const hargaText = row.harga.trim();
-      const deskripsi = row.deskripsi.trim();
-      const isPaket = row.tipe === 'Paket' || id.toUpperCase().startsWith('P');
-
-      if (!nama) {
-        onShowAlert('Data Belum Lengkap', `Nama Menu pada ID ${id} wajib diisi!`);
-        return;
-      }
-      if (!hargaText) {
-        onShowAlert(
-          'Data Belum Lengkap',
-          `Harga pada menu ${id} (${nama}) wajib diisi!`
-        );
-        return;
-      }
-      const harga = Number.parseFloat(hargaText);
-      if (!Number.isFinite(harga) || harga <= 0) {
-        onShowAlert(
-          'Harga Tidak Valid',
-          `Harga pada menu ${id} (${nama}) harus lebih dari 0!`
-        );
-        return;
-      }
-      if (!deskripsi) {
-        onShowAlert(
-          'Data Belum Lengkap',
-          `Deskripsi pada menu ${id} (${nama}) wajib diisi!`
-        );
-        return;
-      }
-      if (isPaket) {
-        if (row.paketItems.length === 0) {
-          onShowAlert(
-            'Data Belum Lengkap',
-            `Menu Paket ${id} (${nama}) wajib memiliki minimal 1 isi paket!`
-          );
-          return;
-        }
-        for (const itemCode of row.paketItems) {
-          if (!itemCode.trim()) {
-            onShowAlert(
-              'Data Belum Lengkap',
-              `Silakan pilih semua item pada '-- Pilih Isi Paket' untuk menu ${id} (${nama})!`
-            );
-            return;
-          }
-        }
-      } else if (!row.kategori.trim()) {
-        onShowAlert(
-          'Data Belum Lengkap',
-          `Silakan pilih '-- Pilih Kategori' untuk menu ${id} (${nama})!`
-        );
-        return;
-      }
-    }
 
     onOpenDialog({
       mode: 'UPDATE',
       title: 'Yakin update seluruh baris di database saat ini?',
-      badgeText: '⚠  Anda tidak dapat membatalkan perubahan ini dengan Undo',
+      badgeIcon: 'WARNING',
+      badgeText: 'Anda tidak dapat membatalkan perubahan ini dengan Undo',
       onConfirm: async () => {
+        const currentRows = rowsRef.current;
+
+        for (const row of currentRows) {
+          const id = row.id.trim();
+          const nama = row.nama.trim();
+          const hargaText = row.harga.trim();
+          const deskripsi = row.deskripsi.trim();
+          const isPaket =
+            row.tipe === 'Paket' || id.toUpperCase().startsWith('P');
+
+          if (!nama) {
+            showValidationError(
+              row.rowKey,
+              'nama',
+              'Data Belum Lengkap',
+              `Nama Menu pada ID ${id} wajib diisi!`
+            );
+            return;
+          }
+          if (!hargaText) {
+            showValidationError(
+              row.rowKey,
+              'harga',
+              'Data Belum Lengkap',
+              `Harga pada menu ${id} (${nama}) wajib diisi!`
+            );
+            return;
+          }
+          if (!/^\d+(\.\d+)?$/.test(hargaText)) {
+            showValidationError(
+              row.rowKey,
+              'harga',
+              'Harga Tidak Valid',
+              `Harga pada menu ${id} (${nama}) harus berupa angka!`
+            );
+            return;
+          }
+          const harga = Number.parseFloat(hargaText);
+          if (!Number.isFinite(harga) || harga <= 0) {
+            showValidationError(
+              row.rowKey,
+              'harga',
+              'Harga Tidak Valid',
+              `Harga pada menu ${id} (${nama}) harus lebih dari 0!`
+            );
+            return;
+          }
+          if (!deskripsi) {
+            showValidationError(
+              row.rowKey,
+              'deskripsi',
+              'Data Belum Lengkap',
+              `Deskripsi pada menu ${id} (${nama}) wajib diisi!`
+            );
+            return;
+          }
+          if (isPaket) {
+            if (row.paketItems.length === 0) {
+              showValidationError(
+                row.rowKey,
+                'paket-0',
+                'Data Belum Lengkap',
+                `Menu Paket ${id} (${nama}) wajib memiliki minimal 1 isi paket!`
+              );
+              return;
+            }
+            for (let idx = 0; idx < row.paketItems.length; idx++) {
+              if (!row.paketItems[idx].trim()) {
+                showValidationError(
+                  row.rowKey,
+                  `paket-${idx}`,
+                  'Data Belum Lengkap',
+                  `Silakan pilih semua item pada '-- Pilih Isi Paket' untuk menu ${id} (${nama})!`
+                );
+                return;
+              }
+            }
+          } else if (!row.kategori.trim()) {
+            showValidationError(
+              row.rowKey,
+              'kategori',
+              'Data Belum Lengkap',
+              `Silakan pilih '-- Pilih Kategori' untuk menu ${id} (${nama})!`
+            );
+            return;
+          }
+        }
+
         try {
           const payloadRows = currentRows.map((row) => ({
             originalId: row.originalId,
@@ -438,7 +547,7 @@ export function PengelolaMenuView({
           };
           if (!res.ok) throw new Error(data.error || 'Gagal menyimpan perubahan');
 
-          undoMgr.clearHistory();
+          clearHistory();
           if ((data.updatedCount ?? 0) > 0) {
             await refreshList();
             setStatusInfo(
@@ -456,6 +565,12 @@ export function PengelolaMenuView({
       },
     });
   };
+
+  const paketItemComboOptions: ComboOption<{ id: string; label: string }>[] =
+    savedSatuanOptions.map((opt) => ({
+      value: opt.id,
+      data: opt,
+    }));
 
   const lower = search.trim().toLowerCase();
   const visibleRows = rows.filter(
@@ -486,12 +601,12 @@ export function PengelolaMenuView({
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Cari nama menu..."
-            className="rp-input w-full sm:w-[220px]"
+            className="rp-input min-w-0 flex-1 sm:w-[240px] sm:flex-none"
           />
           <button
             type="button"
             onClick={handleTambahBaris}
-            className="rounded-lg bg-[#3F8C35] px-4 py-2 text-xs font-bold text-white transition hover:bg-[#32732A] dark:bg-[#46993B] dark:hover:bg-[#398030]"
+            className="shrink-0 rounded-lg bg-[#3F8C35] px-4 py-2 text-xs font-bold text-white transition hover:bg-[#32732A] dark:bg-[#46993B] dark:hover:bg-[#398030]"
           >
             + Tambah Menu
           </button>
@@ -499,7 +614,7 @@ export function PengelolaMenuView({
       </div>
 
       {/* Desktop Column Headers */}
-      <div className="hidden grid-cols-[105px_80px_1fr_155px_1fr_240px_65px_50px] items-center gap-2.5 rounded-[10px] border border-[#DFCEB8] bg-[#EFE5D8] px-5 py-2.5 text-[12.5px] font-bold text-[#4A2516] dark:border-[#42332B] dark:bg-[#2B221D] dark:text-[#F3E2CE] xl:grid">
+      <div className="hidden grid-cols-[105px_80px_minmax(130px,1fr)_155px_minmax(130px,1fr)_minmax(220px,1.4fr)_65px_50px] items-center gap-2.5 rounded-[10px] border border-[#DFCEB8] bg-[#EFE5D8] py-2.5 pl-[22px] pr-[30px] text-[12.5px] font-bold text-[#4A2516] dark:border-[#42332B] dark:bg-[#2B221D] dark:text-[#F3E2CE] xl:grid">
         <span>Tipe</span>
         <span>ID Menu</span>
         <span>Nama Menu</span>
@@ -510,14 +625,17 @@ export function PengelolaMenuView({
         <span className="text-center">Hapus</span>
       </div>
 
-      <div className="flex-1 overflow-y-auto rounded-xl border border-[#E3D4C1] bg-[#F6EFE6] p-2.5 dark:border-[#3A2C25] dark:bg-[#1B1512]">
+      <div
+        ref={listContainerRef}
+        className="flex-1 overflow-y-auto rounded-xl border border-[#E3D4C1] bg-[#F6EFE6] p-2.5 dark:border-[#3A2C25] dark:bg-[#1B1512]"
+      >
         <div className="flex flex-col gap-2">
           {visibleRows.map((row) => {
             const isPaket = row.tipe === 'Paket';
             return (
               <div
                 key={row.rowKey}
-                className="flex flex-col gap-2 rounded-[10px] border border-[#E7DACA] bg-white p-3 transition hover:border-[#E08236] hover:bg-[#FFFBF5] dark:border-[#3D2F27] dark:bg-[#241C18] dark:hover:bg-[#2B211C] xl:grid xl:grid-cols-[105px_80px_1fr_155px_1fr_240px_65px_50px] xl:items-center xl:gap-2.5"
+                className="flex flex-col gap-2 rounded-[10px] border border-[#E7DACA] bg-white p-3 transition hover:border-[#E08236] hover:bg-[#FFFBF5] dark:border-[#3D2F27] dark:bg-[#241C18] dark:hover:bg-[#2B211C] xl:grid xl:grid-cols-[105px_80px_minmax(130px,1fr)_155px_minmax(130px,1fr)_minmax(220px,1.4fr)_65px_50px] xl:items-center xl:gap-2.5"
               >
                 <select
                   disabled={Boolean(row.originalId)}
@@ -539,7 +657,7 @@ export function PengelolaMenuView({
                           : r
                       )
                     );
-                    undoMgr.pushAction({
+                    pushAction({
                       undo: () =>
                         setRows((prev) =>
                           prev.map((r) =>
@@ -573,6 +691,8 @@ export function PengelolaMenuView({
 
                 <input
                   type="text"
+                  data-row-key={row.rowKey}
+                  data-field="nama"
                   value={row.nama}
                   onChange={(e) =>
                     setTextFieldWithUndo(row.rowKey, 'nama', e.target.value)
@@ -582,18 +702,28 @@ export function PengelolaMenuView({
                   className="rp-input w-full"
                 />
 
-                <NumberStepper
-                  value={row.harga}
-                  onChange={(val) =>
-                    setTextFieldWithUndo(row.rowKey, 'harga', val)
-                  }
-                  step={1000}
-                  minValue={0}
-                  maxDigits={9}
-                />
+                <div
+                  onBlur={() => flushFieldCommit(row.rowKey, 'harga')}
+                  data-row-key={row.rowKey}
+                  data-field="harga"
+                  tabIndex={-1}
+                  className="w-full outline-none"
+                >
+                  <NumberStepper
+                    value={row.harga}
+                    onChange={(val) =>
+                      setTextFieldWithUndo(row.rowKey, 'harga', val)
+                    }
+                    step={1000}
+                    minValue={0}
+                    maxDigits={9}
+                  />
+                </div>
 
                 <input
                   type="text"
+                  data-row-key={row.rowKey}
+                  data-field="deskripsi"
                   value={row.deskripsi}
                   onChange={(e) =>
                     setTextFieldWithUndo(row.rowKey, 'deskripsi', e.target.value)
@@ -605,6 +735,8 @@ export function PengelolaMenuView({
 
                 {!isPaket ? (
                   <select
+                    data-row-key={row.rowKey}
+                    data-field="kategori"
                     value={row.kategori}
                     onChange={(e) => {
                       const nextKat = e.target.value;
@@ -616,7 +748,7 @@ export function PengelolaMenuView({
                             : r
                         )
                       );
-                      undoMgr.pushAction({
+                      pushAction({
                         undo: () =>
                           setRows((prev) =>
                             prev.map((r) =>
@@ -648,51 +780,53 @@ export function PengelolaMenuView({
                   <div className="flex flex-col gap-1.5">
                     {row.paketItems.map((selectedCode, idx) => (
                       <div key={idx} className="flex items-center gap-1">
-                        <select
-                          value={selectedCode}
-                          onChange={(e) => {
-                            const nextCode = e.target.value;
-                            const prevItems = [...row.paketItems];
-                            const nextItems = prevItems.map((v, i) =>
-                              i === idx ? nextCode : v
-                            );
-                            setRows((prev) =>
-                              prev.map((r) =>
-                                r.rowKey === row.rowKey
-                                  ? { ...r, paketItems: nextItems }
-                                  : r
-                              )
-                            );
-                            undoMgr.pushAction({
-                              undo: () =>
-                                setRows((prev) =>
-                                  prev.map((r) =>
-                                    r.rowKey === row.rowKey
-                                      ? { ...r, paketItems: prevItems }
-                                      : r
-                                  )
-                                ),
-                              redo: () =>
-                                setRows((prev) =>
-                                  prev.map((r) =>
-                                    r.rowKey === row.rowKey
-                                      ? { ...r, paketItems: nextItems }
-                                      : r
-                                  )
-                                ),
-                            });
-                          }}
-                          className="rp-input min-w-0 flex-1 text-xs"
+                        <div
+                          data-row-key={row.rowKey}
+                          data-field={`paket-${idx}`}
+                          className="min-w-0 flex-1"
                         >
-                          <option value="">-- Pilih Isi Paket</option>
-                          {satuanOptions.map((opt) => (
-                            <option key={opt.id} value={opt.id}>
-                              {opt.label}
-                            </option>
-                          ))}
-                        </select>
+                          <ComboSelect
+                            options={paketItemComboOptions}
+                            value={selectedCode}
+                            fallbackLabel={selectedCode}
+                            placeholder="-- Pilih Isi Paket"
+                            listFormatter={(opt) => opt.label}
+                            onChange={(nextCode) => {
+                              const prevItems = [...row.paketItems];
+                              const nextItems = prevItems.map((v, i) =>
+                                i === idx ? nextCode : v
+                              );
+                              setRows((prev) =>
+                                prev.map((r) =>
+                                  r.rowKey === row.rowKey
+                                    ? { ...r, paketItems: nextItems }
+                                    : r
+                                )
+                              );
+                              pushAction({
+                                undo: () =>
+                                  setRows((prev) =>
+                                    prev.map((r) =>
+                                      r.rowKey === row.rowKey
+                                        ? { ...r, paketItems: prevItems }
+                                        : r
+                                    )
+                                  ),
+                                redo: () =>
+                                  setRows((prev) =>
+                                    prev.map((r) =>
+                                      r.rowKey === row.rowKey
+                                        ? { ...r, paketItems: nextItems }
+                                        : r
+                                    )
+                                  ),
+                              });
+                            }}
+                          />
+                        </div>
                         <button
                           type="button"
+                          aria-label="Hapus item paket"
                           onClick={() => {
                             if (row.paketItems.length <= 1) return;
                             const prevItems = [...row.paketItems];
@@ -706,7 +840,7 @@ export function PengelolaMenuView({
                                   : r
                               )
                             );
-                            undoMgr.pushAction({
+                            pushAction({
                               undo: () =>
                                 setRows((prev) =>
                                   prev.map((r) =>
@@ -725,9 +859,9 @@ export function PengelolaMenuView({
                                 ),
                             });
                           }}
-                          className="rounded-[7px] border border-[#F5B7B1] bg-[#FDECEA] px-2 py-1 text-[11px] font-bold text-[#C92A18] hover:bg-[#D9321F] hover:text-white dark:border-[#70332D] dark:bg-[#3E1E1B]"
+                          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[7px] border border-[#F5B7B1] bg-[#FDECEA] text-[#C92A18] hover:bg-[#D9321F] hover:text-white dark:border-[#70332D] dark:bg-[#3E1E1B]"
                         >
-                          ✕
+                          <Icon name="CLOSE" className="h-3.5 w-3.5" />
                         </button>
                       </div>
                     ))}
@@ -743,7 +877,7 @@ export function PengelolaMenuView({
                               : r
                           )
                         );
-                        undoMgr.pushAction({
+                        pushAction({
                           undo: () =>
                             setRows((prev) =>
                               prev.map((r) =>
@@ -783,7 +917,7 @@ export function PengelolaMenuView({
                             : r
                         )
                       );
-                      undoMgr.pushAction({
+                      pushAction({
                         undo: () =>
                           setRows((prev) =>
                             prev.map((r) =>
@@ -814,12 +948,10 @@ export function PengelolaMenuView({
                     aria-label="Hapus menu"
                     className="group flex h-8 w-9 items-center justify-center rounded-lg border border-[#F5B7B1] bg-[#FDECEA] transition hover:border-[#D9321F] hover:bg-[#D9321F] dark:border-[#70332D] dark:bg-[#3E1E1B]"
                   >
-                    <svg
-                      viewBox="0 0 24 24"
-                      className="h-4 w-4 fill-[#D9321F] group-hover:fill-white"
-                    >
-                      <path d={SVG_PATHS.TRASH} />
-                    </svg>
+                    <Icon
+                      name="TRASH"
+                      className="h-4 w-4 text-[#D9321F] group-hover:text-white"
+                    />
                   </button>
                 </div>
               </div>
@@ -840,7 +972,7 @@ export function PengelolaMenuView({
             onClick={() => void refreshList()}
             className="rounded-lg border border-[#D9C8B4] bg-white px-4 py-2 text-xs font-bold text-[#5C3D2E] transition hover:bg-[#F4ECE1] dark:border-[#4F3E35] dark:bg-[#2B211C] dark:text-[#E8D8C8] dark:hover:bg-[#382B24]"
           >
-            {loading ? 'Memuat...' : 'Refresh'}
+            Refresh
           </button>
           <button
             type="button"

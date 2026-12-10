@@ -40,7 +40,9 @@ export async function PUT(req: NextRequest) {
     const body = await req.json();
     const rows = (body.rows ?? []) as MenuBatchRow[];
 
-    let updatedCount = 0;
+    const toInsert: MenuDTO[] = [];
+    const toUpdate: { menu: MenuDTO; oldId: string }[] = [];
+
     for (const row of rows) {
       const id = String(row.id ?? '').trim();
       const nama = String(row.nama ?? '').trim();
@@ -67,13 +69,18 @@ export async function PUT(req: NextRequest) {
           { status: 400 }
         );
       }
-      if (isPaket && !String(row.daftarMenu ?? '').trim()) {
-        return NextResponse.json(
-          { error: `Menu Paket ${id} (${nama}) wajib memiliki minimal 1 isi paket!` },
-          { status: 400 }
-        );
-      }
-      if (!isPaket && !String(row.kategori ?? '').trim()) {
+      if (isPaket) {
+        const tokens = String(row.daftarMenu ?? '')
+          .split(/[;,]/)
+          .map((s) => s.trim())
+          .filter(Boolean);
+        if (tokens.length === 0) {
+          return NextResponse.json(
+            { error: `Menu Paket ${id} (${nama}) wajib memiliki minimal 1 isi paket!` },
+            { status: 400 }
+          );
+        }
+      } else if (!String(row.kategori ?? '').trim()) {
         return NextResponse.json(
           { error: `Silakan pilih '-- Pilih Kategori' untuk menu ${id} (${nama})!` },
           { status: 400 }
@@ -93,8 +100,7 @@ export async function PUT(req: NextRequest) {
 
       const oldId = row.originalId ? String(row.originalId).trim() : '';
       if (!oldId) {
-        await menuDAO.saveMenu(menuObj);
-        updatedCount++;
+        toInsert.push(menuObj);
       } else {
         const spesifikBaru = isPaket ? menuObj.daftarMenu : menuObj.kategori;
         const origSpesifik = String(row.originalSpesifik ?? '');
@@ -111,12 +117,12 @@ export async function PUT(req: NextRequest) {
           spesifikBerubah;
 
         if (changed) {
-          await menuDAO.updateMenu(menuObj, oldId);
-          updatedCount++;
+          toUpdate.push({ menu: menuObj, oldId });
         }
       }
     }
 
+    const updatedCount = await menuDAO.saveAndUpdateMenus(toInsert, toUpdate);
     const menus = await menuDAO.getAllMenu();
     return NextResponse.json({ updatedCount, menus });
   } catch (err) {
@@ -136,6 +142,9 @@ export async function DELETE(req: NextRequest) {
     return NextResponse.json({ deleted: true, backup });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
+    if (message.includes('masih digunakan pada Menu Paket')) {
+      return NextResponse.json({ error: message }, { status: 409 });
+    }
     return NextResponse.json({ error: message }, { status: 500 });
   }
 }

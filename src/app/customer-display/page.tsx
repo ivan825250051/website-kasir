@@ -1,8 +1,11 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
+import { Icon } from '@/components/ui/Icon';
 import {
   DEFAULT_CUSTOMER_DISPLAY_STATE,
+  notifyDisplayAlive,
+  notifyDisplayClosed,
   pingKasirTab,
   publishCustomerDisplayState,
   readCustomerDisplayState,
@@ -18,6 +21,7 @@ export default function CustomerDisplayPage() {
     DEFAULT_CUSTOMER_DISPLAY_STATE
   );
   const [isSessionClosed, setIsSessionClosed] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
   const [qrisImgFailed, setQrisImgFailed] = useState(false);
   const fallbackCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -31,6 +35,15 @@ export default function CustomerDisplayPage() {
   const watchdogPingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
     null
   );
+
+  useEffect(() => {
+    const syncFs = () => {
+      setIsFullscreen(Boolean(document.fullscreenElement));
+    };
+    syncFs();
+    document.addEventListener('fullscreenchange', syncFs);
+    return () => document.removeEventListener('fullscreenchange', syncFs);
+  }, []);
 
   useEffect(() => {
     document.title = 'Rock Pizza - Layar Pelanggan';
@@ -48,6 +61,18 @@ export default function CustomerDisplayPage() {
       hasOpener || initialState.kasirActive || kasirRecentlyAlive;
     lastKasirAliveRef.current =
       initialHeartbeat > 0 ? initialHeartbeat : Date.now();
+
+    notifyDisplayAlive();
+    const displayAliveInterval = window.setInterval(() => {
+      if (!closedRef.current) {
+        notifyDisplayAlive();
+      }
+    }, 1500);
+
+    const handlePageHide = () => {
+      notifyDisplayClosed();
+    };
+    window.addEventListener('pagehide', handlePageHide);
 
     const clearUnloadTimers = () => {
       if (unloadCheckTimerRef.current) {
@@ -81,6 +106,7 @@ export default function CustomerDisplayPage() {
       closedRef.current = true;
       clearUnloadTimers();
       clearWatchdogPingTimer();
+      notifyDisplayClosed();
       setIsSessionClosed(true);
       try {
         window.close();
@@ -122,12 +148,10 @@ export default function CustomerDisplayPage() {
         const unloadStartedAt = Math.max(at, Date.now());
         clearUnloadTimers();
 
-        // Ping after 200ms in case the Kasir tab is refreshing (F5)
         unloadPingTimerRef.current = setTimeout(() => {
           pingKasirTab();
         }, 200);
 
-        // Wait 900ms before closing so an F5 reload on Kasir stays open
         unloadCheckTimerRef.current = setTimeout(() => {
           const latestHb = readLastKasirHeartbeat();
           if (
@@ -144,13 +168,20 @@ export default function CustomerDisplayPage() {
       if (next.kasirActive) {
         kasirSeenRef.current = true;
       }
+      if (next.mode === 'SUCCESS' && next.items.length > 0) {
+        if (timerRef.current) {
+          clearTimeout(timerRef.current);
+          timerRef.current = null;
+        }
+        publishCustomerDisplayState({ mode: 'BRANDING' });
+        setState({ ...next, mode: 'BRANDING' });
+        return;
+      }
       setState(next);
     }, onControl);
 
-    // Request immediate confirmation from any active Kasir tab
     pingKasirTab();
 
-    // Fast poll: close immediately when the opener (Kasir) tab closes
     const openerPoll = window.setInterval(() => {
       if (closedRef.current) return;
       if (hadOpenerRef.current) {
@@ -164,7 +195,6 @@ export default function CustomerDisplayPage() {
       }
     }, 250);
 
-    // Heartbeat watchdog for standalone tabs without live window.opener
     const watchdogInterval = window.setInterval(() => {
       if (closedRef.current || !kasirSeenRef.current || hasLiveOpener()) {
         return;
@@ -195,13 +225,15 @@ export default function CustomerDisplayPage() {
       unsub();
       clearUnloadTimers();
       clearWatchdogPingTimer();
+      window.clearInterval(displayAliveInterval);
+      window.removeEventListener('pagehide', handlePageHide);
       window.clearInterval(openerPoll);
       window.clearInterval(watchdogInterval);
       if (timerRef.current) clearTimeout(timerRef.current);
     };
   }, []);
 
-  // Auto-reset SUCCESS mode after 4.5s matching CustomerDisplayWindow.java
+  // Auto-reset SUCCESS mode after 4.5s matching CustomerDisplayWindow.java (does NOT reset on updatedAt)
   useEffect(() => {
     if (timerRef.current) {
       clearTimeout(timerRef.current);
@@ -212,7 +244,13 @@ export default function CustomerDisplayPage() {
         publishCustomerDisplayState({ mode: 'BRANDING' });
       }, 4500);
     }
-  }, [state.mode, state.updatedAt]);
+    return () => {
+      if (timerRef.current) {
+        clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+    };
+  }, [state.mode]);
 
   // Draw fallback QRIS canvas if /qris.png fails to load
   useEffect(() => {
@@ -268,9 +306,17 @@ export default function CustomerDisplayPage() {
     ctx.fillText('QRIS', 110, 116);
   }, [qrisImgFailed, state.mode]);
 
+  const requestFullscreen = () => {
+    try {
+      void document.documentElement.requestFullscreen?.();
+    } catch {
+      // ignore fullscreen errors
+    }
+  };
+
   if (isSessionClosed) {
     return (
-      <div className="flex min-h-screen w-full items-center justify-center bg-[#FAF6F0] p-6 text-[#2C1810] dark:bg-[#16110F] dark:text-[#FAF3EA]">
+      <div className="flex min-h-[100dvh] w-full items-center justify-center bg-[#FAF6F0] p-6 text-[#2C1810] dark:bg-[#16110F] dark:text-[#FAF3EA]">
         <div className="flex w-full max-w-md flex-col items-center gap-4 rounded-[18px] border border-[#E6DAC8] bg-white p-8 text-center shadow-sm dark:border-[#3A2D26] dark:bg-[#211A16]">
           <img
             src="/logo.png"
@@ -297,9 +343,10 @@ export default function CustomerDisplayPage() {
                 // ignore if browser blocks window.close()
               }
             }}
-            className="mt-2 rounded-xl bg-[#D9321F] px-5 py-2.5 text-sm font-bold text-white transition hover:bg-[#B82515]"
+            className="mt-2 inline-flex items-center gap-2 rounded-xl bg-[#D9321F] px-5 py-2.5 text-sm font-bold text-white transition hover:bg-[#B82515]"
           >
-            Tutup Tab Ini
+            <Icon name="CLOSE" className="h-4 w-4" />
+            <span>Tutup Tab Ini</span>
           </button>
         </div>
       </div>
@@ -307,7 +354,7 @@ export default function CustomerDisplayPage() {
   }
 
   return (
-    <div className="flex min-h-screen w-full flex-col gap-4 bg-[#FAF6F0] p-4 text-[#2C1810] dark:bg-[#16110F] dark:text-[#FAF3EA] lg:h-screen lg:flex-row lg:p-5">
+    <div className="flex min-h-[100dvh] w-full flex-col gap-4 bg-[#FAF6F0] p-4 text-[#2C1810] dark:bg-[#16110F] dark:text-[#FAF3EA] lg:h-[100dvh] lg:flex-row lg:p-5">
       {/* Left Mode Panel */}
       <div className="flex w-full shrink-0 lg:w-[420px]">
         {state.mode === 'QRIS' ? (
@@ -349,8 +396,8 @@ export default function CustomerDisplayPage() {
           </div>
         ) : state.mode === 'SUCCESS' ? (
           <div className="flex w-full flex-col items-center justify-center gap-4 rounded-[18px] border-2 border-[#8FD185] bg-[#EFF9ED] p-8 text-center dark:border-[#46993B] dark:bg-[#182916]">
-            <div className="flex h-[84px] w-[84px] items-center justify-center rounded-full bg-[#3F8C35] text-[40px] font-bold text-white">
-              ✔
+            <div className="flex h-[84px] w-[84px] items-center justify-center rounded-full bg-[#3F8C35] text-white">
+              <Icon name="CHECK" className="h-11 w-11" />
             </div>
             <h2 className="text-xl font-bold text-[#2B6B23] dark:text-[#7FE075]">
               PEMBAYARAN BERHASIL
@@ -367,7 +414,7 @@ export default function CustomerDisplayPage() {
             </p>
           </div>
         ) : (
-          <div className="flex w-full flex-col items-center justify-center gap-4 rounded-[18px] bg-gradient-to-br from-[#D9321F] via-[#961E11] to-[#541B0D] p-8 text-center dark:from-[#9E2113] dark:via-[#63180D] dark:to-[#361008]">
+          <div className="flex w-full flex-col items-center justify-center gap-4 rounded-[18px] bg-[linear-gradient(to_bottom_right,#D9321F,#961E11_58%,#541B0D)] p-8 text-center dark:bg-[linear-gradient(to_bottom_right,#9E2113,#63180D_58%,#361008)]">
             <div className="flex h-[108px] w-[108px] items-center justify-center rounded-full border-[2.5px] border-[#F7C644] bg-[#FFF8EE] shadow-lg">
               <img
                 src="/logo.png"
@@ -395,15 +442,27 @@ export default function CustomerDisplayPage() {
           <h2 className="text-base font-bold text-[#3D1D12] dark:text-[#FAF3EA]">
             DAFTAR KERANJANG PESANAN
           </h2>
-          <div className="flex items-center gap-2">
-            {state.customerName && state.customerName.trim() !== '' && (
-              <span className="rounded-full border border-[#B9DFB3] bg-[#E6F4E3] px-3 py-1 text-[13px] font-bold text-[#2E7326] dark:border-[#33612D] dark:bg-[#1D351A] dark:text-[#7FE075]">
-                👤 {state.customerName.trim()}
-              </span>
-            )}
+          <div className="flex flex-wrap items-center gap-2">
             <span className="rounded-full bg-[#F1E7DA] px-3 py-1 text-[13px] font-bold text-[#5C3D2E] dark:bg-[#2F241E] dark:text-[#E3D3C3]">
               {state.totalItems} Item
             </span>
+            {state.customerName && state.customerName.trim() !== '' && (
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-[#B9DFB3] bg-[#E6F4E3] px-3 py-1 text-[13px] font-bold text-[#2E7326] dark:border-[#33612D] dark:bg-[#1D351A] dark:text-[#7FE075]">
+                <Icon name="USER" className="h-3.5 w-3.5" />
+                <span>{state.customerName.trim()}</span>
+              </span>
+            )}
+            {!isFullscreen && (
+              <button
+                type="button"
+                onClick={requestFullscreen}
+                title="Tampilan Layar Penuh"
+                aria-label="Layar Penuh"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[#D9C8B4] bg-white text-[#5C3D2E] transition hover:border-[#D9321F] hover:text-[#D9321F] dark:border-[#4F3E35] dark:bg-[#2B211C] dark:text-[#E3D3C3]"
+              >
+                <Icon name="FULLSCREEN" className="h-4 w-4" />
+              </button>
+            )}
           </div>
         </div>
 

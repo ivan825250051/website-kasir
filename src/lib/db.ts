@@ -5,30 +5,41 @@ declare global {
   var __rockPizzaPgPool: Pool | undefined;
 }
 
+function attachPoolListeners(pool: Pool): Pool {
+  pool.on('connect', (client) => {
+    void client.query("SET TIME ZONE 'Asia/Jakarta'").catch(() => {});
+  });
+  return pool;
+}
+
 function createPool(): Pool {
   if (process.env.DATABASE_URL) {
-    return new Pool({
-      connectionString: process.env.DATABASE_URL,
+    return attachPoolListeners(
+      new Pool({
+        connectionString: process.env.DATABASE_URL,
+        ssl: { rejectUnauthorized: false },
+        max: 5,
+        idleTimeoutMillis: 20_000,
+        connectionTimeoutMillis: 10_000,
+        keepAlive: true,
+      })
+    );
+  }
+
+  return attachPoolListeners(
+    new Pool({
+      host: process.env.DB_HOST || 'aws-1-ap-southeast-1.pooler.supabase.com',
+      port: Number(process.env.DB_PORT || 5432),
+      database: process.env.DB_NAME || 'postgres',
+      user: process.env.DB_USER || 'postgres.shbfmibdhhgfudpcookh',
+      password: process.env.DB_PASSWORD || 'PBOserubangetLOH:3!',
       ssl: { rejectUnauthorized: false },
       max: 5,
       idleTimeoutMillis: 20_000,
       connectionTimeoutMillis: 10_000,
       keepAlive: true,
-    });
-  }
-
-  return new Pool({
-    host: process.env.DB_HOST || 'aws-1-ap-southeast-1.pooler.supabase.com',
-    port: Number(process.env.DB_PORT || 5432),
-    database: process.env.DB_NAME || 'postgres',
-    user: process.env.DB_USER || 'postgres.shbfmibdhhgfudpcookh',
-    password: process.env.DB_PASSWORD || 'PBOserubangetLOH:3!',
-    ssl: { rejectUnauthorized: false },
-    max: 5,
-    idleTimeoutMillis: 20_000,
-    connectionTimeoutMillis: 10_000,
-    keepAlive: true,
-  });
+    })
+  );
 }
 
 export function getPool(): Pool {

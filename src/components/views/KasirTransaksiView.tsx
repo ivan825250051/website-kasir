@@ -1,15 +1,21 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { QrisConfirmModal } from '@/components/modals/QrisConfirmModal';
 import { ReceiptModal } from '@/components/modals/ReceiptModal';
 import { WebcamScannerModal } from '@/components/modals/WebcamScannerModal';
+import { ComboSelect, type ComboOption } from '@/components/ui/ComboSelect';
+import { Icon } from '@/components/ui/Icon';
+import { MemberIdInput } from '@/components/ui/MemberIdInput';
 import { NumberStepper } from '@/components/ui/NumberStepper';
-import { publishCustomerDisplayState } from '@/lib/customerDisplaySync';
+import {
+  closeCustomerDisplayWindow,
+  openCustomerDisplayWindow,
+  publishCustomerDisplayState,
+  subscribeDisplayPresence,
+} from '@/lib/customerDisplaySync';
 import {
   MEMBER_PREFIX,
-  SVG_PATHS,
-  enforceMemberIdPrefix,
   formatNumber,
   formatRupiah,
   isValidMemberId,
@@ -26,16 +32,17 @@ interface CartEntry {
 
 interface KasirTransaksiViewProps {
   kasir: KasirDTO;
-  onOpenCustomerDisplay: () => void;
+  isActive?: boolean;
   onShowAlert: (title: string, msg: string) => void;
 }
 
 export function KasirTransaksiView({
   kasir,
-  onOpenCustomerDisplay,
   onShowAlert,
 }: KasirTransaksiViewProps) {
   const [availableMenus, setAvailableMenus] = useState<MenuDTO[]>([]);
+  const [displayOpen, setDisplayOpen] = useState(false);
+
   const [orderType, setOrderType] = useState<'DINE_IN' | 'TAKEAWAY' | null>(null);
   const [isMember, setIsMember] = useState(false);
   const [idMemberInput, setIdMemberInput] = useState('');
@@ -62,6 +69,7 @@ export function KasirTransaksiView({
     infoPelanggan: string;
     totalHarga: number;
     payload: {
+      idTransaksi: string;
       usernameKasir: string;
       isMember: boolean;
       idPelanggan: string | null;
@@ -79,6 +87,14 @@ export function KasirTransaksiView({
   } | null>(null);
   const [submittingTrx, setSubmittingTrx] = useState(false);
   const [completedStruk, setCompletedStruk] = useState<StrukDTO | null>(null);
+
+  const idMemberRef = useRef<HTMLInputElement | null>(null);
+  const namaPelangganRef = useRef<HTMLInputElement | null>(null);
+  const noMejaRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    return subscribeDisplayPresence(setDisplayOpen);
+  }, []);
 
   const refreshMenus = useCallback(async () => {
     try {
@@ -114,10 +130,19 @@ export function KasirTransaksiView({
   }, [availableMenus, filterMenu]);
 
   useEffect(() => {
-    if (filterMenu.trim() && filteredMenus.length > 0) {
-      setSelectedMenuId(filteredMenus[0].id);
+    if (filterMenu.trim()) {
+      if (filteredMenus.length > 0) {
+        setSelectedMenuId(filteredMenus[0].id);
+      } else {
+        setSelectedMenuId('');
+      }
     }
   }, [filterMenu, filteredMenus]);
+
+  const menuOptions: ComboOption<MenuDTO>[] = useMemo(
+    () => filteredMenus.map((m) => ({ value: m.id, data: m })),
+    [filteredMenus]
+  );
 
   const { totalItems, totalHarga } = useMemo(() => {
     let items = 0;
@@ -131,7 +156,7 @@ export function KasirTransaksiView({
     return { totalItems: items, totalHarga: total };
   }, [cart]);
 
-  // Live sync to Customer Display
+  // Live sync cart & nama pelanggan to Customer Display
   useEffect(() => {
     publishCustomerDisplayState({
       customerName: namaPelanggan,
@@ -153,6 +178,32 @@ export function KasirTransaksiView({
     });
   }, [cart, namaPelanggan, totalHarga, totalItems]);
 
+  const handleToggleDisplay = () => {
+    if (displayOpen) {
+      closeCustomerDisplayWindow();
+    } else {
+      openCustomerDisplayWindow();
+    }
+  };
+
+  const focusField = (
+    el: HTMLInputElement | null,
+    moveCaretToEnd = false
+  ) => {
+    window.requestAnimationFrame(() => {
+      if (!el) return;
+      el.focus();
+      if (moveCaretToEnd) {
+        const len = el.value.length;
+        try {
+          el.setSelectionRange(len, len);
+        } catch {
+          // ignore
+        }
+      }
+    });
+  };
+
   const handleToggleMember = (checked: boolean) => {
     setIsMember(checked);
     if (checked) {
@@ -163,6 +214,9 @@ export function KasirTransaksiView({
       setMemberInfoText(
         'Ketik 4 digit ID Member lalu tekan Enter atau klik Cari'
       );
+      window.setTimeout(() => {
+        focusField(idMemberRef.current, true);
+      }, 10);
     } else {
       setActiveMember(null);
       setIdMemberInput('');
@@ -198,7 +252,7 @@ export function KasirTransaksiView({
         setNamaPelanggan(data.member.nama);
         setMemberInfoKind('success');
         setMemberInfoText(
-          `✔ Member Ditemukan: ${data.member.nama} | Poin Aktif: ${formatNumber(
+          `Member Ditemukan: ${data.member.nama} | Poin Aktif: ${formatNumber(
             data.member.poin
           )} Poin`
         );
@@ -206,7 +260,7 @@ export function KasirTransaksiView({
         setActiveMember(null);
         setNamaPelanggan('');
         setMemberInfoKind('danger');
-        setMemberInfoText(`✖ Member dengan ID ${idCari} tidak ditemukan!`);
+        setMemberInfoText(`Member dengan ID ${idCari} tidak ditemukan!`);
       }
     } catch (err) {
       onShowAlert(
@@ -218,7 +272,7 @@ export function KasirTransaksiView({
 
   const handleTambahPesanan = () => {
     const selected =
-      availableMenus.find((m) => m.id === selectedMenuId) ?? null;
+      filteredMenus.find((m) => m.id === selectedMenuId) ?? null;
     if (!selected) {
       onShowAlert('Pilih Menu', 'Silakan pilih menu terlebih dahulu!');
       return;
@@ -229,7 +283,8 @@ export function KasirTransaksiView({
 
     setCart((prev) => {
       const idx = prev.findIndex(
-        (e) => !e.isVoucher && e.menu.id.toUpperCase() === selected.id.toUpperCase()
+        (e) =>
+          !e.isVoucher && e.menu.id.toUpperCase() === selected.id.toUpperCase()
       );
       if (idx >= 0) {
         return prev.map((e, i) =>
@@ -321,6 +376,18 @@ export function KasirTransaksiView({
     [cart, onShowAlert]
   );
 
+  const resetDataPelanggan = () => {
+    setActiveMember(null);
+    setIsMember(false);
+    setIdMemberInput('');
+    setNamaPelanggan('');
+    setOrderType(null);
+    setNoMejaInput('');
+    setKodeVoucherInput('');
+    setMemberInfoKind('neutral');
+    setMemberInfoText('Status: Pelanggan Umum (Non-Member)');
+  };
+
   const finalizeTransaction = async (
     payload: NonNullable<typeof pendingQris>['payload']
   ) => {
@@ -340,23 +407,13 @@ export function KasirTransaksiView({
         throw new Error(data.error || 'Transaksi Gagal');
       }
 
-      if (data.updatedMember) {
-        setActiveMember(data.updatedMember);
-        setMemberInfoKind('success');
-        setMemberInfoText(
-          `✔ Member: ${data.updatedMember.nama} | Poin Baru: ${formatNumber(
-            data.updatedMember.poin
-          )} Poin`
-        );
-      }
-
       setCart([]);
-      setOrderType(null);
-      setNoMejaInput('');
+      resetDataPelanggan();
       setPendingQris(null);
 
       publishCustomerDisplayState({
         mode: 'SUCCESS',
+        customerName: '',
         items: [],
         totalItems: 0,
         totalHarga: 0,
@@ -402,14 +459,24 @@ export function KasirTransaksiView({
           'No Meja Wajib Diisi',
           'Silakan isi No Meja (antara 1 sampai 99) untuk Dine In!'
         );
+        focusField(noMejaRef.current);
+        return;
+      }
+      if (!/^\d+$/.test(mejaText)) {
+        onShowAlert(
+          'No Meja Tidak Valid',
+          'No Meja harus berupa angka bulat 1 sampai 99!'
+        );
+        focusField(noMejaRef.current);
         return;
       }
       const parsed = Number.parseInt(mejaText, 10);
-      if (!Number.isInteger(parsed) || parsed < 1 || parsed > 99) {
+      if (parsed < 1 || parsed > 99) {
         onShowAlert(
           'No Meja Tidak Valid',
           'No Meja harus berada di antara 1 sampai 99!'
         );
+        focusField(noMejaRef.current);
         return;
       }
       noMeja = parsed;
@@ -423,6 +490,7 @@ export function KasirTransaksiView({
           'Member Belum Dipilih',
           'Klik tombol Cari untuk memverifikasi ID Member terlebih dahulu!'
         );
+        focusField(idMemberRef.current, true);
         return;
       }
       finalNama = activeMember.nama;
@@ -434,15 +502,17 @@ export function KasirTransaksiView({
           'Nama Pelanggan Kosong',
           'Silakan isi Nama Pelanggan terlebih dahulu!'
         );
+        focusField(namaPelangganRef.current);
         return;
       }
     }
 
-    const previewId = `TRX-${Date.now()}`;
+    const idTransaksi = `TRX-${Date.now()}`;
     const infoPelanggan =
       noMeja > 0 ? `${finalNama} (Meja ${noMeja})` : `${finalNama} (Takeaway)`;
 
     const payload = {
+      idTransaksi,
       usernameKasir: kasir.username || 'kasir',
       isMember,
       idPelanggan: finalIdPel,
@@ -463,12 +533,12 @@ export function KasirTransaksiView({
     if (totalHarga > 0) {
       publishCustomerDisplayState({
         mode: 'QRIS',
-        qrisIdTransaksi: previewId,
+        qrisIdTransaksi: idTransaksi,
         qrisInfoPelanggan: infoPelanggan,
         qrisTotalHarga: totalHarga,
       });
       setPendingQris({
-        idTransaksi: previewId,
+        idTransaksi,
         infoPelanggan,
         totalHarga,
         payload,
@@ -502,10 +572,20 @@ export function KasirTransaksiView({
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={onOpenCustomerDisplay}
-            className="rounded-lg border border-[#F2C794] bg-[#FFF4E4] px-3.5 py-2 text-xs font-bold text-[#A84A10] transition hover:border-[#E08236] hover:bg-[#FCE6C9] dark:border-[#6B4828] dark:bg-[#3A281A] dark:text-[#F7C644] dark:hover:border-[#F7C644] dark:hover:bg-[#4C3420]"
+            onClick={handleToggleDisplay}
+            className={
+              displayOpen
+                ? 'inline-flex items-center gap-1.5 rounded-lg border border-[#9ED197] bg-[#E6F4E3] px-3.5 py-2 text-[12.5px] font-bold text-[#2E7326] transition hover:border-[#3F8C35] hover:bg-[#D7EDD3] dark:border-[#386B32] dark:bg-[#1D351A] dark:text-[#7FE075] dark:hover:border-[#53A848] dark:hover:bg-[#254521]'
+                : 'inline-flex items-center gap-1.5 rounded-lg border border-[#D9C8B4] bg-white px-3.5 py-2 text-[12.5px] font-bold text-[#755B4C] transition hover:border-[#C4AE95] hover:bg-[#F4ECE1] hover:text-[#2C1810] dark:border-[#4F3E35] dark:bg-[#2B211C] dark:text-[#BFA999] dark:hover:border-[#7A6050] dark:hover:bg-[#382B24] dark:hover:text-[#FAF3EA]'
+            }
           >
-            🖥 Layar Pelanggan
+            <Icon
+              name={displayOpen ? 'MONITOR' : 'MONITOR_OFF'}
+              className="h-4 w-4"
+            />
+            <span>
+              {displayOpen ? 'Layar Pelanggan: ON' : 'Layar Pelanggan: OFF'}
+            </span>
           </button>
           <button
             type="button"
@@ -572,19 +652,12 @@ export function KasirTransaksiView({
                 ID Member:
               </span>
               <div className="flex items-center gap-1.5">
-                <input
-                  type="text"
+                <MemberIdInput
+                  ref={idMemberRef}
                   disabled={!isMember}
                   value={idMemberInput}
-                  onChange={(e) =>
-                    setIdMemberInput(enforceMemberIdPrefix(e.target.value))
-                  }
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      void handleCariMember();
-                    }
-                  }}
+                  onChange={setIdMemberInput}
+                  onEnter={() => void handleCariMember()}
                   placeholder="MBR-0001"
                   className="rp-input min-w-0 flex-1 disabled:opacity-55"
                 />
@@ -602,6 +675,7 @@ export function KasirTransaksiView({
                 Pelanggan:
               </span>
               <input
+                ref={namaPelangganRef}
                 type="text"
                 readOnly={isMember}
                 value={namaPelanggan}
@@ -614,6 +688,7 @@ export function KasirTransaksiView({
                 No Meja:
               </span>
               <input
+                ref={noMejaRef}
                 type="text"
                 inputMode="numeric"
                 disabled={orderType !== 'DINE_IN'}
@@ -633,9 +708,15 @@ export function KasirTransaksiView({
             </div>
 
             <div
-              className={`rounded-[7px] px-2.5 py-2 text-xs font-bold ${memberBadgeClass}`}
+              className={`flex items-start gap-1.5 rounded-[7px] px-2.5 py-2 text-xs font-bold ${memberBadgeClass}`}
             >
-              {memberInfoText}
+              {memberInfoKind === 'success' && (
+                <Icon name="CHECK_CIRCLE" className="mt-[1px] h-4 w-4" />
+              )}
+              {memberInfoKind === 'danger' && (
+                <Icon name="ERROR" className="mt-[1px] h-4 w-4" />
+              )}
+              <span className="min-w-0 break-words">{memberInfoText}</span>
             </div>
           </div>
 
@@ -657,18 +738,16 @@ export function KasirTransaksiView({
                 placeholder="Ketik nama menu untuk menyaring..."
                 className="rp-input w-full"
               />
-              <select
+              <ComboSelect
+                options={menuOptions}
                 value={selectedMenuId}
-                onChange={(e) => setSelectedMenuId(e.target.value)}
-                className="rp-input w-full"
-              >
-                <option value="">-- Pilih Menu Restoran --</option>
-                {filteredMenus.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.id} - {m.nama} ({formatRupiah(m.harga)})
-                  </option>
-                ))}
-              </select>
+                onChange={setSelectedMenuId}
+                placeholder="-- Pilih Menu Restoran --"
+                listFormatter={(m) =>
+                  `${m.id} - ${m.nama} (${formatRupiah(m.harga)})`
+                }
+                buttonFormatter={(m) => `${m.nama} — ${formatRupiah(m.harga)}`}
+              />
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
@@ -704,9 +783,10 @@ export function KasirTransaksiView({
               <button
                 type="button"
                 onClick={() => setScannerOpen(true)}
-                className="rounded-[7px] border border-[#F2C794] bg-[#FFF4E4] px-2.5 py-1 text-[11.5px] font-bold text-[#A84A10] transition hover:border-[#E08236] hover:bg-[#FCE6C9] dark:border-[#6B4828] dark:bg-[#3A281A] dark:text-[#F7C644] dark:hover:border-[#F7C644] dark:hover:bg-[#4C3420]"
+                className="inline-flex items-center gap-1.5 rounded-[7px] border border-[#F2C794] bg-[#FFF4E4] px-2.5 py-1 text-[11.5px] font-bold text-[#A84A10] transition hover:border-[#E08236] hover:bg-[#FCE6C9] dark:border-[#6B4828] dark:bg-[#3A281A] dark:text-[#F7C644] dark:hover:border-[#F7C644] dark:hover:bg-[#4C3420]"
               >
-                📷 Scan Barcode
+                <Icon name="CAMERA" className="h-3.5 w-3.5" />
+                <span>Scan Barcode</span>
               </button>
             </div>
             <hr className="border-[#E7DAC9] dark:border-[#3D2F27]" />
@@ -723,7 +803,7 @@ export function KasirTransaksiView({
                   }
                 }}
                 placeholder="VCR-XXXX-XXXX"
-                className="rp-input min-w-0 flex-1 uppercase"
+                className="rp-input min-w-0 flex-1"
               />
               <button
                 type="button"
@@ -850,12 +930,10 @@ export function KasirTransaksiView({
                           aria-label="Hapus item"
                           className="group flex h-8 w-9 items-center justify-center rounded-lg border border-[#F5B7B1] bg-[#FDECEA] transition hover:border-[#D9321F] hover:bg-[#D9321F] dark:border-[#70332D] dark:bg-[#3E1E1B]"
                         >
-                          <svg
-                            viewBox="0 0 24 24"
-                            className="h-4 w-4 fill-[#D9321F] group-hover:fill-white"
-                          >
-                            <path d={SVG_PATHS.TRASH} />
-                          </svg>
+                          <Icon
+                            name="TRASH"
+                            className="h-4 w-4 text-[#D9321F] group-hover:text-white"
+                          />
                         </button>
                       </div>
                     </div>
@@ -900,6 +978,7 @@ export function KasirTransaksiView({
 
       <WebcamScannerModal
         isOpen={scannerOpen}
+        onShowAlert={onShowAlert}
         onDetected={(decoded) => {
           setKodeVoucherInput(decoded);
           void klaimVoucherByKode(decoded);
@@ -909,6 +988,7 @@ export function KasirTransaksiView({
 
       <QrisConfirmModal
         isOpen={Boolean(pendingQris)}
+        displayOpen={displayOpen}
         totalHarga={pendingQris?.totalHarga ?? 0}
         infoPelanggan={pendingQris?.infoPelanggan ?? ''}
         idTransaksi={pendingQris?.idTransaksi ?? ''}

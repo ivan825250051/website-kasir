@@ -1,4 +1,4 @@
-import { nullablePositiveInt, query } from '@/lib/db';
+import { nullablePositiveInt, query, withTransaction } from '@/lib/db';
 import { hashIfNeeded, verifyPassword } from '@/lib/password';
 import type { KasirDTO, MemberDTO } from '@/models/types';
 
@@ -16,6 +16,21 @@ interface PelangganRow {
   no_meja: number | null;
   poin: number | null;
   akumulasi_poin: number | null;
+}
+
+export interface KasirBatchInputRow {
+  originalUsername?: string | null;
+  username: string;
+  password?: string;
+}
+
+export interface MemberBatchInputRow {
+  originalId?: string | null;
+  idPelanggan: string;
+  nama: string;
+  password?: string;
+  noMeja: number;
+  poin: number;
 }
 
 export function mapKasirRow(row: KasirRow): KasirDTO {
@@ -44,7 +59,7 @@ export class PersonDAO {
     passwordInput: string
   ): Promise<KasirDTO | null> {
     const res = await query<KasirRow>(
-      `SELECT username, password, status_login, is_pengelola
+      `SELECT username, password, COALESCE(status_login, false) AS status_login, is_pengelola
        FROM public.kasir
        WHERE LOWER(username) = LOWER($1)`,
       [usernameInput.trim()]
@@ -54,7 +69,24 @@ export class PersonDAO {
     if (!verifyPassword(passwordInput.trim(), row.password)) {
       return null;
     }
-    await this.updateStatusLoginKasir(row.username, true);
+
+    if (Boolean(row.status_login)) {
+      throw new Error(
+        `Akun '${row.username}' sedang aktif di perangkat lain!`
+      );
+    }
+
+    const upd = await query(
+      `UPDATE public.kasir SET status_login = true
+       WHERE LOWER(username) = LOWER($1) AND COALESCE(status_login, false) = false`,
+      [row.username.trim()]
+    );
+    if ((upd.rowCount ?? 0) === 0) {
+      throw new Error(
+        `Akun '${row.username}' sedang aktif di perangkat lain!`
+      );
+    }
+
     return {
       username: row.username,
       statusLogin: true,
@@ -67,19 +99,15 @@ export class PersonDAO {
     usernamePengelola: string,
     passwordPengelola: string
   ): Promise<boolean> {
-    const res = await query<KasirRow>(
-      `SELECT username, password, is_pengelola
+    const res = await query<{ password: string }>(
+      `SELECT password
        FROM public.kasir
        WHERE LOWER(username) = LOWER($1) AND is_pengelola = true`,
       [usernamePengelola.trim()]
     );
     const row = res.rows[0];
     if (!row) return false;
-    if (verifyPassword(passwordPengelola.trim(), row.password)) {
-      await this.updateStatusLoginKasir(row.username, true);
-      return true;
-    }
-    return false;
+    return verifyPassword(passwordPengelola.trim(), row.password);
   }
 
   public async verifikasiLoginMember(
@@ -113,7 +141,7 @@ export class PersonDAO {
 
   public async getAllKasir(): Promise<KasirDTO[]> {
     const res = await query<KasirRow>(
-      `SELECT username, status_login, is_pengelola
+      `SELECT username, COALESCE(status_login, false) AS status_login, is_pengelola
        FROM public.kasir
        WHERE is_pengelola = false
        ORDER BY username ASC`
@@ -121,7 +149,10 @@ export class PersonDAO {
     return res.rows.map(mapKasirRow);
   }
 
-  public async saveKasir(username: string, passwordPlainOrHash: string): Promise<void> {
+  public async saveKasir(
+    username: string,
+    passwordPlainOrHash: string
+  ): Promise<void> {
     const hashed = hashIfNeeded(passwordPlainOrHash);
     await query(
       `INSERT INTO public.kasir (username, password, status_login, is_pengelola)
@@ -130,35 +161,53 @@ export class PersonDAO {
     );
   }
 
-  public async updateKasir(
-    username: string,
-    newPasswordOrEmpty: string,
-    oldUsername: string
-  ): Promise<boolean> {
-    const existingRes = await query<{ username: string; password: string }>(
-      `SELECT username, password FROM public.kasir WHERE username = $1 AND is_pengelola = false`,
-      [oldUsername]
-    );
-    const existing = existingRes.rows[0];
-    if (!existing) return false;
+  public async saveAndUpdateKasir(rows: KasirBatchInputRow[]): Promise<number> {
+    return withTransaction(async (client) => {
+      let updatedCount = 0;
+      for (const row of rows) {
+        const cleanUser = String(row.username ?? '').trim();
+        const cleanPass = String(row.password ?? '').trim();
+        const oldUser = row.originalUsername
+          ? String(row.originalUsername).trim()
+          : '';
 
-    const cleanUser = username.trim();
-    const cleanPass = newPasswordOrEmpty.trim();
-    const userChanged = cleanUser !== existing.username;
-    const passChanged = cleanPass.length > 0;
+        if (!oldUser) {
+          const hashed = hashIfNeeded(cleanPass);
+          await client.query(
+            `INSERT INTO public.kasir (username, password, status_login, is_pengelola)
+             VALUES ($1, $2, false, false)`,
+            [cleanUser, hashed]
+          );
+          updatedCount++;
+        } else {
+          const existingRes = await client.query<{
+            username: string;
+            password: string;
+          }>(
+            `SELECT username, password FROM public.kasir WHERE username = $1 AND is_pengelola = false`,
+            [oldUser]
+          );
+          const existing = existingRes.rows[0];
+          if (!existing) continue;
 
-    if (!userChanged && !passChanged) {
-      return false;
-    }
+          const userChanged = cleanUser !== existing.username;
+          const passChanged = cleanPass.length > 0;
+          if (!userChanged && !passChanged) continue;
 
-    const finalPass = passChanged ? hashIfNeeded(cleanPass) : existing.password;
-    await query(
-      `UPDATE public.kasir
-       SET username = $1, password = $2
-       WHERE username = $3 AND is_pengelola = false`,
-      [cleanUser, finalPass, oldUsername]
-    );
-    return true;
+          const finalPass = passChanged
+            ? hashIfNeeded(cleanPass)
+            : existing.password;
+          await client.query(
+            `UPDATE public.kasir
+             SET username = $1, password = $2
+             WHERE username = $3 AND is_pengelola = false`,
+            [cleanUser, finalPass, oldUser]
+          );
+          updatedCount++;
+        }
+      }
+      return updatedCount;
+    });
   }
 
   public async deleteKasir(username: string): Promise<void> {
@@ -189,22 +238,14 @@ export class PersonDAO {
   }
 
   public async generateMemberId(): Promise<string> {
-    const res = await query<{ id_pelanggan: string }>(
-      `SELECT id_pelanggan FROM public.pelanggan`
+    const res = await query<{ max_num: string | number }>(
+      `SELECT COALESCE(MAX(CAST(
+         NULLIF(regexp_replace(SUBSTRING(UPPER(TRIM(id_pelanggan)) FROM 5), '[^0-9]', '', 'g'), '')
+         AS BIGINT)), 0) AS max_num
+       FROM public.pelanggan
+       WHERE UPPER(TRIM(id_pelanggan)) LIKE 'MBR-%'`
     );
-    let maxNum = 0;
-    for (const row of res.rows) {
-      const mid = row.id_pelanggan?.trim().toUpperCase() ?? '';
-      if (mid.startsWith('MBR-')) {
-        const digits = mid.slice(4).replace(/[^0-9]/g, '');
-        if (digits) {
-          const n = Number.parseInt(digits, 10);
-          if (Number.isFinite(n) && n > maxNum) {
-            maxNum = n;
-          }
-        }
-      }
-    }
+    const maxNum = Number(res.rows[0]?.max_num ?? 0);
     return `MBR-${String(maxNum + 1).padStart(4, '0')}`;
   }
 
@@ -233,67 +274,86 @@ export class PersonDAO {
     );
   }
 
-  public async updateMember(
-    member: {
-      idPelanggan: string;
-      nama: string;
-      password?: string;
-      noMeja: number;
-      poin: number;
-    },
-    oldId: string
-  ): Promise<boolean> {
-    const existingRes = await query<PelangganRow>(
-      `SELECT id_pelanggan, nama, password, no_meja, poin, akumulasi_poin
-       FROM public.pelanggan
-       WHERE id_pelanggan = $1`,
-      [oldId]
-    );
-    const existing = existingRes.rows[0];
-    if (!existing) return false;
+  public async saveAndUpdateMembers(
+    rows: MemberBatchInputRow[]
+  ): Promise<number> {
+    return withTransaction(async (client) => {
+      let updatedCount = 0;
+      for (const row of rows) {
+        const cleanId = String(row.idPelanggan ?? '').trim();
+        const cleanNama = String(row.nama ?? '').trim();
+        const cleanPass = String(row.password ?? '').trim();
+        const newMeja = Number(row.noMeja ?? 0) > 0 ? Math.trunc(row.noMeja) : 0;
+        const newPoin = Math.max(0, Math.trunc(Number(row.poin ?? 0)));
+        const oldId = row.originalId ? String(row.originalId).trim() : '';
 
-    const cleanId = member.idPelanggan.trim();
-    const cleanNama = member.nama.trim();
-    const cleanPass = (member.password ?? '').trim();
-    const newMeja = member.noMeja > 0 ? Math.trunc(member.noMeja) : 0;
-    const oldMeja = Number(existing.no_meja ?? 0);
-    const newPoin = Math.max(0, Math.trunc(member.poin));
-    const oldPoin = Number(existing.poin ?? 0);
-    const oldAkumulasi = Number(existing.akumulasi_poin ?? 0);
+        if (!oldId) {
+          const hashed = hashIfNeeded(cleanPass);
+          await client.query(
+            `INSERT INTO public.pelanggan (id_pelanggan, nama, password, no_meja, poin, akumulasi_poin)
+             VALUES ($1, $2, $3, $4, $5, $6)`,
+            [
+              cleanId,
+              cleanNama,
+              hashed,
+              nullablePositiveInt(newMeja),
+              newPoin,
+              newPoin,
+            ]
+          );
+          updatedCount++;
+        } else {
+          const existingRes = await client.query<PelangganRow>(
+            `SELECT id_pelanggan, nama, password, no_meja, poin, akumulasi_poin
+             FROM public.pelanggan
+             WHERE id_pelanggan = $1`,
+            [oldId]
+          );
+          const existing = existingRes.rows[0];
+          if (!existing) continue;
 
-    const changed =
-      cleanId !== existing.id_pelanggan ||
-      cleanNama !== existing.nama ||
-      cleanPass.length > 0 ||
-      newMeja !== oldMeja ||
-      newPoin !== oldPoin;
+          const oldMeja = Number(existing.no_meja ?? 0);
+          const oldPoin = Number(existing.poin ?? 0);
+          const oldAkumulasi = Number(existing.akumulasi_poin ?? 0);
 
-    if (!changed) {
-      return false;
-    }
+          const changed =
+            cleanId !== existing.id_pelanggan ||
+            cleanNama !== existing.nama ||
+            cleanPass.length > 0 ||
+            newMeja !== oldMeja ||
+            newPoin !== oldPoin;
 
-    const finalPass = cleanPass.length > 0 ? hashIfNeeded(cleanPass) : existing.password;
-    const selisihPoin = newPoin - oldPoin;
-    const akumulasiBaru = oldAkumulasi + Math.max(0, selisihPoin);
+          if (!changed) continue;
 
-    await query(
-      `UPDATE public.pelanggan
-       SET id_pelanggan = $1, nama = $2, password = $3, no_meja = $4, poin = $5, akumulasi_poin = $6
-       WHERE id_pelanggan = $7`,
-      [
-        cleanId,
-        cleanNama,
-        finalPass,
-        nullablePositiveInt(newMeja),
-        newPoin,
-        akumulasiBaru,
-        oldId,
-      ]
-    );
-    return true;
+          const finalPass =
+            cleanPass.length > 0 ? hashIfNeeded(cleanPass) : existing.password;
+          const selisihPoin = newPoin - oldPoin;
+          const akumulasiBaru = oldAkumulasi + Math.max(0, selisihPoin);
+
+          await client.query(
+            `UPDATE public.pelanggan
+             SET id_pelanggan = $1, nama = $2, password = $3, no_meja = $4, poin = $5, akumulasi_poin = $6
+             WHERE id_pelanggan = $7`,
+            [
+              cleanId,
+              cleanNama,
+              finalPass,
+              nullablePositiveInt(newMeja),
+              newPoin,
+              akumulasiBaru,
+              oldId,
+            ]
+          );
+          updatedCount++;
+        }
+      }
+      return updatedCount;
+    });
   }
 
   public async deleteMember(idPelanggan: string): Promise<void> {
-    await query(`DELETE FROM public.pelanggan WHERE id_pelanggan = $1`, [idPelanggan]);
+    await query(`DELETE FROM public.pelanggan WHERE id_pelanggan = $1`, [
+      idPelanggan,
+    ]);
   }
 }

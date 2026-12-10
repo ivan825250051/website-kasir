@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { UndoBackupDAO } from '@/dao/UndoBackupDAO';
-import { VoucherDAO } from '@/dao/VoucherDAO';
+import { VoucherDAO, type VoucherBatchInputRow } from '@/dao/VoucherDAO';
 
 export const dynamic = 'force-dynamic';
 
@@ -13,6 +13,11 @@ export async function GET(req: NextRequest) {
     if (checkKode != null) {
       const voucher = await voucherDAO.findAvailableByKode(checkKode);
       return NextResponse.json({ voucher });
+    }
+    const memberId = req.nextUrl.searchParams.get('member');
+    if (memberId != null) {
+      const vouchers = await voucherDAO.getVouchersByMember(memberId);
+      return NextResponse.json({ vouchers });
     }
     const vouchers = await voucherDAO.getAllVouchers();
     return NextResponse.json({ vouchers });
@@ -49,17 +54,10 @@ export async function POST(req: NextRequest) {
   }
 }
 
-interface VoucherBatchRow {
-  originalKode?: string | null;
-  originalMenuId?: string | null;
-  kodeVoucher: string;
-  idMenu: string;
-}
-
 export async function PUT(req: NextRequest) {
   try {
     const body = await req.json();
-    const rows = (body.rows ?? []) as VoucherBatchRow[];
+    const rows = (body.rows ?? []) as VoucherBatchInputRow[];
 
     for (const row of rows) {
       const kode = String(row.kodeVoucher ?? '').trim();
@@ -74,27 +72,9 @@ export async function PUT(req: NextRequest) {
       }
     }
 
-    for (const row of rows) {
-      const kode = String(row.kodeVoucher ?? '').trim();
-      const idMenu = String(row.idMenu ?? '').trim();
-      const oldKode = row.originalKode ? String(row.originalKode).trim() : '';
-      const oldMenuId = row.originalMenuId
-        ? String(row.originalMenuId).trim()
-        : '';
-
-      if (!oldKode) {
-        await voucherDAO.saveVoucher({
-          kodeVoucher: kode,
-          idMenu,
-          isUsed: false,
-        });
-      } else if (!oldMenuId || oldMenuId.toUpperCase() !== idMenu.toUpperCase()) {
-        await voucherDAO.updateVoucherMenu(oldKode, idMenu);
-      }
-    }
-
+    const updatedCount = await voucherDAO.saveAndUpdateVouchers(rows);
     const vouchers = await voucherDAO.getAllVouchers();
-    return NextResponse.json({ vouchers });
+    return NextResponse.json({ updatedCount, vouchers });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     return NextResponse.json({ error: message }, { status: 500 });

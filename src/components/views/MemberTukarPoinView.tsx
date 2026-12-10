@@ -1,12 +1,14 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { BarcodeModal } from '@/components/modals/BarcodeModal';
+import { ComboSelect, type ComboOption } from '@/components/ui/ComboSelect';
 import { formatNumber, formatRupiah } from '@/lib/format';
 import type { MemberDTO, MenuDTO, VoucherDTO } from '@/models/types';
 
 interface MemberTukarPoinViewProps {
   member: MemberDTO;
+  isActive?: boolean;
   onMemberUpdated: (updated: MemberDTO) => void;
   onShowAlert: (title: string, msg: string) => void;
 }
@@ -64,6 +66,11 @@ export function MemberTukarPoinView({
   useEffect(() => {
     void refreshData();
   }, [refreshData]);
+
+  const menuOptions: ComboOption<MenuDTO>[] = useMemo(
+    () => availableMenus.map((m) => ({ value: m.id, data: m })),
+    [availableMenus]
+  );
 
   const selectedMenu =
     availableMenus.find((m) => m.id === selectedMenuId) ?? null;
@@ -136,7 +143,7 @@ export function MemberTukarPoinView({
         </p>
       </div>
 
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-3 md:max-w-[772px]">
+      <div className="grid grid-cols-1 gap-4 md:max-w-[772px] md:grid-cols-3">
         <div className="rp-card flex flex-col justify-center gap-1.5 p-4">
           <span className="text-[11px] font-bold text-[#7D6252] dark:text-[#BFA999]">
             ID &amp; NAMA MEMBER
@@ -165,7 +172,7 @@ export function MemberTukarPoinView({
         </div>
       </div>
 
-      <div className="rp-card flex max-w-[772px] flex-col gap-3.5 p-5 sm:p-6">
+      <div className="rp-card flex max-w-[772px] flex-col gap-3.5 p-4 sm:p-6">
         <h2 className="text-[15px] font-bold text-[#3D1D12] dark:text-[#FAF3EA]">
           Tukar Poin dengan Menu Pilihan
         </h2>
@@ -175,21 +182,20 @@ export function MemberTukarPoinView({
           <label className="text-xs font-bold text-[#5C3D2E] dark:text-[#E3D3C3]">
             Pilih Menu:
           </label>
-          <select
+          <ComboSelect
+            options={menuOptions}
             value={selectedMenuId}
-            onChange={(e) => setSelectedMenuId(e.target.value)}
-            className="rp-input w-full"
-          >
-            <option value="">-- Pilih Menu untuk Ditukar --</option>
-            {availableMenus.map((m) => {
+            onChange={setSelectedMenuId}
+            placeholder="-- Pilih Menu untuk Ditukar --"
+            listFormatter={(m) => {
               const p = Math.round(m.harga);
-              return (
-                <option key={m.id} value={m.id}>
-                  {m.nama} — {formatNumber(p)} Poin ({formatRupiah(p)})
-                </option>
-              );
-            })}
-          </select>
+              return `${m.nama} — ${formatNumber(p)} Poin (${formatRupiah(p)})`;
+            }}
+            buttonFormatter={(m) => {
+              const p = Math.round(m.harga);
+              return `${m.nama} (${formatNumber(p)} Poin)`;
+            }}
+          />
 
           <label className="text-xs font-bold text-[#5C3D2E] dark:text-[#E3D3C3]">
             Poin Dibutuhkan:
@@ -230,24 +236,22 @@ export function MemberTukarPoinView({
           </div>
         </div>
 
-        <div className="mt-1 flex flex-wrap items-center gap-3">
+        <div className="mt-1 flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:gap-3">
           <button
             type="button"
             disabled={submitting}
             onClick={() => void handleTukarPoin()}
-            className="rounded-lg bg-[#3F8C35] px-4 py-2 text-xs font-bold text-white transition hover:bg-[#32732A] disabled:opacity-60 dark:bg-[#46993B] dark:hover:bg-[#398030]"
+            className="min-h-[42px] w-full rounded-lg bg-[#3F8C35] px-4 py-2 text-xs font-bold text-white transition hover:bg-[#32732A] disabled:opacity-60 dark:bg-[#46993B] dark:hover:bg-[#398030] sm:w-auto"
           >
-            {submitting
-              ? 'Memproses...'
-              : 'Tukar Poin & Tampilkan Barcode'}
+            Tukar Poin &amp; Tampilkan Barcode
           </button>
           <button
             type="button"
             disabled={loading}
             onClick={() => void refreshData()}
-            className="rounded-lg border border-[#D9C8B4] bg-white px-4 py-2 text-xs font-bold text-[#5C3D2E] transition hover:bg-[#F4ECE1] disabled:opacity-60 dark:border-[#4F3E35] dark:bg-[#2B211C] dark:text-[#E8D8C8] dark:hover:bg-[#382B24]"
+            className="min-h-[42px] w-full rounded-lg border border-[#D9C8B4] bg-white px-4 py-2 text-xs font-bold text-[#5C3D2E] transition hover:bg-[#F4ECE1] disabled:opacity-60 dark:border-[#4F3E35] dark:bg-[#2B211C] dark:text-[#E8D8C8] dark:hover:bg-[#382B24] sm:w-auto"
           >
-            {loading ? 'Memuat...' : 'Refresh Poin'}
+            Refresh Poin
           </button>
         </div>
       </div>

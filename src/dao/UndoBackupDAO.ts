@@ -223,7 +223,7 @@ export class UndoBackupDAO {
           [
             backup.key,
             backup.ksrPassword ?? '',
-            Boolean(backup.ksrStatusLogin),
+            false,
             Boolean(backup.ksrIsPengelola),
           ]
         );

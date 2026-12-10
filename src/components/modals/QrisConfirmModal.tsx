@@ -1,10 +1,12 @@
 'use client';
 
 import React, { useEffect } from 'react';
-import { SVG_PATHS, formatRupiah } from '@/lib/format';
+import { Icon } from '@/components/ui/Icon';
+import { formatRupiah } from '@/lib/format';
 
 interface QrisConfirmModalProps {
   isOpen: boolean;
+  displayOpen: boolean;
   totalHarga: number;
   infoPelanggan: string;
   idTransaksi: string;
@@ -15,6 +17,7 @@ interface QrisConfirmModalProps {
 
 export function QrisConfirmModal({
   isOpen,
+  displayOpen,
   totalHarga,
   infoPelanggan,
   idTransaksi,
@@ -35,27 +38,28 @@ export function QrisConfirmModal({
 
   if (!isOpen) return null;
 
+  const subText = displayOpen
+    ? 'Kode QRIS sedang ditampilkan pada layar pelanggan\nKonfirmasi setelah pembayaran masuk'
+    : 'Layar pelanggan sedang dinonaktifkan\nKonfirmasi setelah pembayaran QRIS masuk';
+
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-[2px]"
+      data-rp-modal="open"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[rgba(24,14,10,0.42)] p-4 dark:bg-[rgba(8,5,4,0.58)]"
       role="dialog"
       aria-modal="true"
     >
-      <div className="w-full max-w-[420px] rounded-2xl border-[1.5px] border-[#DECDB8] bg-white p-6 shadow-2xl dark:border-[#4A3930] dark:bg-[#241C18]">
+      <div className="max-h-[90dvh] w-full max-w-[420px] overflow-y-auto rounded-2xl border-[1.5px] border-[#DECDB8] bg-white p-6 shadow-2xl dark:border-[#4A3930] dark:bg-[#241C18]">
         <div className="flex flex-col items-center gap-3.5 text-center">
           <div className="flex h-14 w-14 items-center justify-center rounded-full border-[1.5px] border-[#B9DFB3] bg-[#E6F4E3] dark:border-[#386B32] dark:bg-[#1D351A]">
-            <svg viewBox="0 0 24 24" className="h-7 w-7 fill-[#3F8C35]">
-              <path d={SVG_PATHS.QR} />
-            </svg>
+            <Icon name="QR" className="h-7 w-7 text-[#3F8C35]" />
           </div>
 
           <h3 className="text-[16.5px] font-bold text-[#2C1810] dark:text-[#FAF3EA]">
             MENUNGGU PEMBAYARAN QRIS
           </h3>
           <p className="whitespace-pre-line text-xs text-[#755B4C] dark:text-[#C9B4A4]">
-            {
-              'Kode QRIS sedang ditampilkan pada layar pelanggan\nKonfirmasi setelah pembayaran masuk'
-            }
+            {subText}
           </p>
 
           <div className="flex w-full flex-col items-center gap-1.5 rounded-[10px] border border-[#B9DFB3] bg-[#EFF9ED] px-4 py-3.5 dark:border-[#34632E] dark:bg-[#1B3018]">
@@ -67,7 +71,7 @@ export function QrisConfirmModal({
             </div>
           </div>
 
-          <div className="mt-1 flex w-full gap-3">
+          <div className="mt-1 flex w-full flex-col-reverse gap-3 sm:flex-row">
             <button
               type="button"
               disabled={submitting}
@@ -80,9 +84,10 @@ export function QrisConfirmModal({
               type="button"
               disabled={submitting}
               onClick={onConfirm}
-              className="h-[38px] flex-1 rounded-lg bg-[#3F8C35] px-4 text-xs font-bold text-white transition hover:bg-[#32732A] disabled:opacity-60 dark:bg-[#46993B] dark:hover:bg-[#398030]"
+              className="inline-flex h-[38px] flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#3F8C35] px-4 text-xs font-bold text-white transition hover:bg-[#32732A] disabled:opacity-60 dark:bg-[#46993B] dark:hover:bg-[#398030]"
             >
-              {submitting ? 'Memproses...' : '✔ Pembayaran Diterima'}
+              <Icon name="CHECK" className="h-4 w-4" />
+              <span>Pembayaran Diterima</span>
             </button>
           </div>
         </div>

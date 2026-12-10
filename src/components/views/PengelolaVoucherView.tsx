@@ -2,10 +2,12 @@
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { BarcodeModal } from '@/components/modals/BarcodeModal';
+import { ComboSelect, type ComboOption } from '@/components/ui/ComboSelect';
 import type { DialogConfig } from '@/components/ui/DialogModal';
+import { Icon } from '@/components/ui/Icon';
 import { UndoRedoBar } from '@/components/ui/UndoRedoBar';
 import { useUndoRedo } from '@/hooks/useUndoRedo';
-import { SVG_PATHS, formatRupiah } from '@/lib/format';
+import { formatMenuToString, formatRupiah } from '@/lib/format';
 import type { MenuDTO, RecordBackupDTO, VoucherDTO } from '@/models/types';
 
 interface EditableVoucherRow {
@@ -18,6 +20,7 @@ interface EditableVoucherRow {
 }
 
 interface PengelolaVoucherViewProps {
+  isActive?: boolean;
   onShowAlert: (title: string, msg: string) => void;
   onOpenDialog: (config: DialogConfig) => void;
 }
@@ -28,6 +31,7 @@ function generateKodeVoucher(menuId: string): string {
 }
 
 export function PengelolaVoucherView({
+  isActive = true,
   onShowAlert,
   onOpenDialog,
 }: PengelolaVoucherViewProps) {
@@ -42,9 +46,11 @@ export function PengelolaVoucherView({
     namaMenu: string;
   } | null>(null);
 
-  const undoMgr = useUndoRedo(true);
+  const undoMgr = useUndoRedo(Boolean(isActive));
+  const { pushAction, clearHistory } = undoMgr;
   const rowsRef = useRef(rows);
   rowsRef.current = rows;
+  const listContainerRef = useRef<HTMLDivElement | null>(null);
 
   const refreshData = useCallback(async () => {
     setStatusText('');
@@ -94,6 +100,18 @@ export function PengelolaVoucherView({
     void refreshData();
   }, [refreshData]);
 
+  const focusRowField = (rowKey: string, field: string) => {
+    window.setTimeout(() => {
+      const el = document.querySelector<HTMLElement>(
+        `[data-row-key="${rowKey}"][data-field="${field}"] button, [data-row-key="${rowKey}"][data-field="${field}"]`
+      );
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        el.focus();
+      }
+    }, 30);
+  };
+
   const handleTambahBaris = () => {
     setStatusText('');
     setSearch('');
@@ -106,7 +124,13 @@ export function PengelolaVoucherView({
       isUsed: false,
     };
     setRows((prev) => [newRow, ...prev]);
-    undoMgr.pushAction({
+    window.requestAnimationFrame(() => {
+      if (listContainerRef.current) {
+        listContainerRef.current.scrollTop = 0;
+      }
+      focusRowField(newRow.rowKey, 'idMenu');
+    });
+    pushAction({
       undo: () =>
         setRows((prev) => prev.filter((r) => r.rowKey !== newRow.rowKey)),
       redo: () =>
@@ -120,14 +144,13 @@ export function PengelolaVoucherView({
     const matchedMenu = allMenus.find(
       (m) => m.id.toUpperCase() === row.idMenu.toUpperCase()
     );
-    const menuLabel = matchedMenu
-      ? `${matchedMenu.id} - ${matchedMenu.nama}`
-      : row.idMenu;
+    const menuLabel = matchedMenu ? formatMenuToString(matchedMenu) : row.idMenu;
 
     onOpenDialog({
       mode: 'DELETE',
       title: 'Hapus Voucher Hadiah?',
-      badgeText: `🎟  ${row.kodeVoucher || '(Voucher Baru)'}${
+      badgeIcon: 'TICKET',
+      badgeText: `${row.kodeVoucher || '(Voucher Baru)'}${
         menuLabel ? `  •  ${menuLabel}` : ''
       }`,
       messageText: 'Apakah Anda yakin ingin menghapus voucher tersebut?',
@@ -159,7 +182,7 @@ export function PengelolaVoucherView({
         const snapshot = { ...row };
         setRows((prev) => prev.filter((r) => r.rowKey !== row.rowKey));
 
-        undoMgr.pushAction({
+        pushAction({
           undo: async () => {
             if (backup && backup.existedInDb) {
               await fetch('/api/undo', {
@@ -192,23 +215,28 @@ export function PengelolaVoucherView({
 
   const handleUpdateAll = () => {
     setStatusText('');
-    const current = rowsRef.current;
-
-    for (const row of current) {
-      if (!row.idMenu.trim()) {
-        onShowAlert(
-          'Data Belum Lengkap',
-          `Silakan pilih '-- Pilih Menu Hadiah --' pada voucher ${row.kodeVoucher}!`
-        );
-        return;
-      }
-    }
 
     onOpenDialog({
       mode: 'UPDATE',
       title: 'Yakin update seluruh baris di database saat ini?',
-      badgeText: '⚠  Anda tidak dapat membatalkan perubahan ini dengan Undo',
+      badgeIcon: 'WARNING',
+      badgeText: 'Anda tidak dapat membatalkan perubahan ini dengan Undo',
       onConfirm: async () => {
+        const current = rowsRef.current;
+
+        for (const row of current) {
+          if (!row.idMenu.trim()) {
+            onOpenDialog({
+              mode: 'ALERT',
+              title: 'Data Belum Lengkap',
+              badgeText: `Silakan pilih '-- Pilih Menu Hadiah --' pada voucher ${row.kodeVoucher}!`,
+              onConfirm: () => focusRowField(row.rowKey, 'idMenu'),
+              onCancel: () => focusRowField(row.rowKey, 'idMenu'),
+            });
+            return;
+          }
+        }
+
         try {
           const payloadRows = current.map((row) => ({
             originalKode: row.originalKode,
@@ -222,12 +250,24 @@ export function PengelolaVoucherView({
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ rows: payloadRows }),
           });
-          const data = (await res.json()) as { error?: string };
+          const data = (await res.json()) as {
+            updatedCount?: number;
+            error?: string;
+          };
           if (!res.ok) throw new Error(data.error || 'Gagal menyimpan voucher');
 
-          undoMgr.clearHistory();
-          await refreshData();
-          setStatusText('Semua perubahan voucher berhasil disimpan!');
+          clearHistory();
+          const count = data.updatedCount ?? 0;
+          if (count > 0) {
+            await refreshData();
+            setStatusText(
+              `Perubahan berhasil disimpan (${count} baris diperbarui)!`
+            );
+          } else {
+            setStatusText(
+              'Tidak ada perubahan voucher yang perlu disimpan'
+            );
+          }
         } catch (err) {
           onShowAlert(
             'Gagal Menyimpan Voucher',
@@ -274,19 +314,19 @@ export function PengelolaVoucherView({
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Cari kode / menu hadiah..."
-            className="rp-input w-full sm:w-[220px]"
+            className="rp-input min-w-0 flex-1 sm:w-[240px] sm:flex-none"
           />
           <button
             type="button"
             onClick={handleTambahBaris}
-            className="rounded-lg bg-[#3F8C35] px-4 py-2 text-xs font-bold text-white transition hover:bg-[#32732A] dark:bg-[#46993B] dark:hover:bg-[#398030]"
+            className="shrink-0 rounded-lg bg-[#3F8C35] px-4 py-2 text-xs font-bold text-white transition hover:bg-[#32732A] dark:bg-[#46993B] dark:hover:bg-[#398030]"
           >
             + Tambah Voucher
           </button>
         </div>
       </div>
 
-      <div className="hidden grid-cols-[minmax(180px,210px)_1fr_130px_115px_50px] items-center gap-2.5 rounded-[10px] border border-[#DFCEB8] bg-[#EFE5D8] px-5 py-2.5 text-[12.5px] font-bold text-[#4A2516] dark:border-[#42332B] dark:bg-[#2B221D] dark:text-[#F3E2CE] md:grid">
+      <div className="hidden grid-cols-[minmax(180px,210px)_1fr_130px_115px_50px] items-center gap-2.5 rounded-[10px] border border-[#DFCEB8] bg-[#EFE5D8] py-2.5 pl-[22px] pr-[30px] text-[12.5px] font-bold text-[#4A2516] dark:border-[#42332B] dark:bg-[#2B221D] dark:text-[#F3E2CE] md:grid">
         <span>Kode Voucher</span>
         <span>Menu Hadiah</span>
         <span className="text-center">Sudah Dipakai</span>
@@ -294,7 +334,10 @@ export function PengelolaVoucherView({
         <span className="text-center">Hapus</span>
       </div>
 
-      <div className="flex-1 overflow-y-auto rounded-xl border border-[#E3D4C1] bg-[#F6EFE6] p-2.5 dark:border-[#3A2C25] dark:bg-[#1B1512]">
+      <div
+        ref={listContainerRef}
+        className="flex-1 overflow-y-auto rounded-xl border border-[#E3D4C1] bg-[#F6EFE6] p-2.5 dark:border-[#3A2C25] dark:bg-[#1B1512]"
+      >
         <div className="flex flex-col gap-2">
           {visibleRows.map((row) => {
             const matchedMenu = allMenus.find(
@@ -303,6 +346,13 @@ export function PengelolaVoucherView({
             const inAvailable = availableMenus.some(
               (m) => m.id.toUpperCase() === row.idMenu.toUpperCase()
             );
+
+            const menuComboOptions: ComboOption<MenuDTO>[] = [
+              ...(!inAvailable && matchedMenu
+                ? [{ value: matchedMenu.id, data: matchedMenu }]
+                : []),
+              ...availableMenus.map((m) => ({ value: m.id, data: m })),
+            ];
 
             return (
               <div
@@ -313,70 +363,64 @@ export function PengelolaVoucherView({
                   type="text"
                   readOnly
                   value={row.kodeVoucher}
-                  className="rp-readonly w-full font-mono text-xs"
+                  className="rp-readonly w-full text-xs"
                 />
 
-                <select
-                  value={row.idMenu}
-                  onChange={(e) => {
-                    const nextMenuId = e.target.value;
-                    const prevMenuId = row.idMenu;
-                    const prevKode = row.kodeVoucher;
-                    const nextKode =
-                      !row.originalKode && nextMenuId
-                        ? generateKodeVoucher(nextMenuId)
-                        : row.kodeVoucher;
+                <div data-row-key={row.rowKey} data-field="idMenu" className="w-full">
+                  <ComboSelect
+                    options={menuComboOptions}
+                    value={row.idMenu}
+                    fallbackLabel={row.idMenu}
+                    placeholder="-- Pilih Menu Hadiah --"
+                    listFormatter={(m) =>
+                      `${m.id} - ${m.nama} (${formatRupiah(m.harga)})`
+                    }
+                    buttonFormatter={(m) => `${m.id} - ${m.nama}`}
+                    onChange={(nextMenuId) => {
+                      const prevMenuId = row.idMenu;
+                      const prevKode = row.kodeVoucher;
+                      const nextKode =
+                        !row.originalKode && nextMenuId
+                          ? generateKodeVoucher(nextMenuId)
+                          : row.kodeVoucher;
 
-                    setRows((prev) =>
-                      prev.map((r) =>
-                        r.rowKey === row.rowKey
-                          ? { ...r, idMenu: nextMenuId, kodeVoucher: nextKode }
-                          : r
-                      )
-                    );
+                      setRows((prev) =>
+                        prev.map((r) =>
+                          r.rowKey === row.rowKey
+                            ? { ...r, idMenu: nextMenuId, kodeVoucher: nextKode }
+                            : r
+                        )
+                      );
 
-                    undoMgr.pushAction({
-                      undo: () =>
-                        setRows((prev) =>
-                          prev.map((r) =>
-                            r.rowKey === row.rowKey
-                              ? {
-                                  ...r,
-                                  idMenu: prevMenuId,
-                                  kodeVoucher: prevKode,
-                                }
-                              : r
-                          )
-                        ),
-                      redo: () =>
-                        setRows((prev) =>
-                          prev.map((r) =>
-                            r.rowKey === row.rowKey
-                              ? {
-                                  ...r,
-                                  idMenu: nextMenuId,
-                                  kodeVoucher: nextKode,
-                                }
-                              : r
-                          )
-                        ),
-                    });
-                  }}
-                  className="rp-input w-full"
-                >
-                  <option value="">-- Pilih Menu Hadiah --</option>
-                  {!inAvailable && matchedMenu && (
-                    <option value={matchedMenu.id}>
-                      {matchedMenu.id} - {matchedMenu.nama} (
-                      {formatRupiah(matchedMenu.harga)})
-                    </option>
-                  )}
-                  {availableMenus.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.id} - {m.nama} ({formatRupiah(m.harga)})
-                    </option>
-                  ))}
-                </select>
+                      pushAction({
+                        undo: () =>
+                          setRows((prev) =>
+                            prev.map((r) =>
+                              r.rowKey === row.rowKey
+                                ? {
+                                    ...r,
+                                    idMenu: prevMenuId,
+                                    kodeVoucher: prevKode,
+                                  }
+                                : r
+                            )
+                          ),
+                        redo: () =>
+                          setRows((prev) =>
+                            prev.map((r) =>
+                              r.rowKey === row.rowKey
+                                ? {
+                                    ...r,
+                                    idMenu: nextMenuId,
+                                    kodeVoucher: nextKode,
+                                  }
+                                : r
+                            )
+                          ),
+                      });
+                    }}
+                  />
+                </div>
 
                 <div
                   className={`rounded-[7px] border px-2.5 py-1.5 text-center text-xs font-bold ${
@@ -415,12 +459,10 @@ export function PengelolaVoucherView({
                     aria-label="Hapus voucher"
                     className="group flex h-8 w-9 items-center justify-center rounded-lg border border-[#F5B7B1] bg-[#FDECEA] transition hover:border-[#D9321F] hover:bg-[#D9321F] dark:border-[#70332D] dark:bg-[#3E1E1B]"
                   >
-                    <svg
-                      viewBox="0 0 24 24"
-                      className="h-4 w-4 fill-[#D9321F] group-hover:fill-white"
-                    >
-                      <path d={SVG_PATHS.TRASH} />
-                    </svg>
+                    <Icon
+                      name="TRASH"
+                      className="h-4 w-4 text-[#D9321F] group-hover:text-white"
+                    />
                   </button>
                 </div>
               </div>
@@ -441,7 +483,7 @@ export function PengelolaVoucherView({
             onClick={() => void refreshData()}
             className="rounded-lg border border-[#D9C8B4] bg-white px-4 py-2 text-xs font-bold text-[#5C3D2E] transition hover:bg-[#F4ECE1] dark:border-[#4F3E35] dark:bg-[#2B211C] dark:text-[#E8D8C8] dark:hover:bg-[#382B24]"
           >
-            {loading ? 'Memuat...' : 'Refresh'}
+            Refresh
           </button>
           <button
             type="button"

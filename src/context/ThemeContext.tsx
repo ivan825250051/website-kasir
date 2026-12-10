@@ -13,7 +13,7 @@ const ThemeContext = createContext<ThemeContextValue>({
   darkMode: false,
   toggleTheme: () => {},
   setDarkMode: () => {},
-  buttonText: '🌙  Dark Mode',
+  buttonText: 'Dark Mode',
 });
 
 const STORAGE_KEY = 'rockpizza_dark_mode';
@@ -60,7 +60,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     setDarkMode(!darkMode);
   };
 
-  const buttonText = darkMode ? '☀  Light Mode' : '🌙  Dark Mode';
+  const buttonText = darkMode ? 'Light Mode' : 'Dark Mode';
 
   return (
     <ThemeContext.Provider

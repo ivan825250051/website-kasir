@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { PersonDAO } from '@/dao/PersonDAO';
+import { PersonDAO, type KasirBatchInputRow } from '@/dao/PersonDAO';
 import { UndoBackupDAO } from '@/dao/UndoBackupDAO';
 
 export const dynamic = 'force-dynamic';
@@ -17,16 +17,10 @@ export async function GET() {
   }
 }
 
-interface KasirBatchRow {
-  originalUsername?: string | null;
-  username: string;
-  password?: string;
-}
-
 export async function PUT(req: NextRequest) {
   try {
     const body = await req.json();
-    const rows = (body.rows ?? []) as KasirBatchRow[];
+    const rows = (body.rows ?? []) as KasirBatchInputRow[];
 
     const usernameSet = new Set<string>();
     for (const row of rows) {
@@ -56,25 +50,7 @@ export async function PUT(req: NextRequest) {
       usernameSet.add(lower);
     }
 
-    let updatedCount = 0;
-    for (const row of rows) {
-      const user = String(row.username ?? '').trim();
-      const pass = String(row.password ?? '').trim();
-      const oldUser = row.originalUsername
-        ? String(row.originalUsername).trim()
-        : '';
-
-      if (!oldUser) {
-        await personDAO.saveKasir(user, pass);
-        updatedCount++;
-      } else {
-        const changed = await personDAO.updateKasir(user, pass, oldUser);
-        if (changed) {
-          updatedCount++;
-        }
-      }
-    }
-
+    const updatedCount = await personDAO.saveAndUpdateKasir(rows);
     const kasirList = await personDAO.getAllKasir();
     return NextResponse.json({ updatedCount, kasirList });
   } catch (err) {

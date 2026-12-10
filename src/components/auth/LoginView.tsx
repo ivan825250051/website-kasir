@@ -1,14 +1,11 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Icon, StatusMessage, type StatusState } from '@/components/ui/Icon';
+import { MemberIdInput } from '@/components/ui/MemberIdInput';
 import { PasswordInput } from '@/components/ui/PasswordInput';
-import { useTheme } from '@/context/ThemeContext';
-import {
-  MEMBER_PREFIX,
-  SVG_PATHS,
-  enforceMemberIdPrefix,
-  isValidMemberId,
-} from '@/lib/format';
+import { ThemeToggleButton } from '@/components/ui/ThemeToggleButton';
+import { MEMBER_PREFIX, isValidMemberId } from '@/lib/format';
 import type { SessionState } from '@/models/types';
 
 interface LoginViewProps {
@@ -17,8 +14,6 @@ interface LoginViewProps {
 }
 
 export function LoginView({ isMobilePhone, onLoginSuccess }: LoginViewProps) {
-  const { buttonText, toggleTheme } = useTheme();
-
   const [showForm, setShowForm] = useState(false);
   const [isMemberLogin, setIsMemberLogin] = useState(true);
   const [isRegisterMode, setIsRegisterMode] = useState(false);
@@ -30,11 +25,31 @@ export function LoginView({ isMobilePhone, onLoginSuccess }: LoginViewProps) {
   const [pengelolaUser, setPengelolaUser] = useState('');
   const [pengelolaPass, setPengelolaPass] = useState('');
 
-  const [statusKind, setStatusKind] = useState<'error' | 'success' | null>(
-    null
-  );
-  const [statusMessage, setStatusMessage] = useState('');
+  const [passwordResetSignal, setPasswordResetSignal] = useState(0);
+  const [status, setStatus] = useState<StatusState | null>(null);
   const [submitting, setSubmitting] = useState(false);
+
+  const memberIdRef = useRef<HTMLInputElement | null>(null);
+  const kasirUsernameRef = useRef<HTMLInputElement | null>(null);
+  const namaMemberRef = useRef<HTMLInputElement | null>(null);
+
+  const focusField = (
+    el: HTMLInputElement | null,
+    moveCaretToEnd = false
+  ) => {
+    window.requestAnimationFrame(() => {
+      if (!el) return;
+      el.focus();
+      if (moveCaretToEnd) {
+        const len = el.value.length;
+        try {
+          el.setSelectionRange(len, len);
+        } catch {
+          // ignore
+        }
+      }
+    });
+  };
 
   // Enforce member-only on HP
   useEffect(() => {
@@ -42,8 +57,8 @@ export function LoginView({ isMobilePhone, onLoginSuccess }: LoginViewProps) {
       setShowForm(false);
       setIsMemberLogin(true);
       setIsRegisterMode(false);
-      setStatusKind(null);
-      setStatusMessage('');
+      setStatus(null);
+      setPasswordResetSignal((n) => n + 1);
     }
   }, [isMobilePhone, isMemberLogin, showForm]);
 
@@ -60,10 +75,17 @@ export function LoginView({ isMobilePhone, onLoginSuccess }: LoginViewProps) {
     if (isMobilePhone && !memberMode) return;
     setIsMemberLogin(memberMode);
     setIsRegisterMode(false);
-    setStatusKind(null);
-    setStatusMessage('');
+    setStatus(null);
     clearFields(memberMode);
+    setPasswordResetSignal((n) => n + 1);
     setShowForm(true);
+    window.setTimeout(() => {
+      if (memberMode) {
+        focusField(memberIdRef.current, true);
+      } else {
+        focusField(kasirUsernameRef.current, false);
+      }
+    }, 10);
   };
 
   const handleBack = () => {
@@ -72,9 +94,9 @@ export function LoginView({ isMobilePhone, onLoginSuccess }: LoginViewProps) {
       return;
     }
     setShowForm(false);
-    setStatusKind(null);
-    setStatusMessage('');
+    setStatus(null);
     clearFields(false);
+    setPasswordResetSignal((n) => n + 1);
   };
 
   const handleToggleMode = async () => {
@@ -85,11 +107,14 @@ export function LoginView({ isMobilePhone, onLoginSuccess }: LoginViewProps) {
     }
 
     setIsRegisterMode(true);
-    setStatusKind(null);
-    setStatusMessage('');
+    setStatus(null);
     clearFields(isMemberLogin);
+    setPasswordResetSignal((n) => n + 1);
 
     if (isMemberLogin) {
+      window.setTimeout(() => {
+        focusField(namaMemberRef.current, false);
+      }, 10);
       try {
         const res = await fetch('/api/members?nextId=1', { cache: 'no-store' });
         const data = (await res.json()) as { nextId?: string };
@@ -97,6 +122,10 @@ export function LoginView({ isMobilePhone, onLoginSuccess }: LoginViewProps) {
       } catch {
         setUsername('MBR-0001');
       }
+    } else {
+      window.setTimeout(() => {
+        focusField(kasirUsernameRef.current, false);
+      }, 10);
     }
   };
 
@@ -106,22 +135,24 @@ export function LoginView({ isMobilePhone, onLoginSuccess }: LoginViewProps) {
     const cleanPass = password.trim();
 
     if (isMemberLogin && !isValidMemberId(cleanUser)) {
-      setStatusKind('error');
-      setStatusMessage(
-        'Masukkan 4 angka ID Member setelah MBR- (contoh: MBR-0001)!'
-      );
+      setStatus({
+        kind: 'error',
+        text: 'Masukkan 4 angka ID Member setelah MBR- (contoh: MBR-0001)!',
+      });
+      focusField(memberIdRef.current, true);
       return;
     }
 
     if (!cleanUser || !cleanPass) {
-      setStatusKind('error');
-      setStatusMessage('ID/Username dan Password wajib diisi!');
+      setStatus({
+        kind: 'error',
+        text: 'ID/Username dan Password wajib diisi!',
+      });
       return;
     }
 
     setSubmitting(true);
-    setStatusKind(null);
-    setStatusMessage('');
+    setStatus(null);
 
     try {
       if (isRegisterMode) {
@@ -130,13 +161,17 @@ export function LoginView({ isMobilePhone, onLoginSuccess }: LoginViewProps) {
         if (isMemberLogin) {
           const cleanNama = namaMember.trim();
           if (!cleanNama || !cleanConfirm) {
-            setStatusKind('error');
-            setStatusMessage('Nama Member dan Konfirmasi Password wajib diisi!');
+            setStatus({
+              kind: 'error',
+              text: 'Nama Member dan Konfirmasi Password wajib diisi!',
+            });
             return;
           }
           if (cleanPass !== cleanConfirm) {
-            setStatusKind('error');
-            setStatusMessage('Konfirmasi password member tidak cocok!');
+            setStatus({
+              kind: 'error',
+              text: 'Konfirmasi password member tidak cocok!',
+            });
             return;
           }
 
@@ -157,19 +192,27 @@ export function LoginView({ isMobilePhone, onLoginSuccess }: LoginViewProps) {
             error?: string;
           };
           if (!res.ok) {
-            setStatusKind('error');
-            setStatusMessage(data.error || 'Gagal daftar member');
+            setStatus({
+              kind: 'error',
+              text: data.error || 'Gagal daftar member',
+            });
             return;
           }
 
+          const finalId = data.id || cleanUser;
           setIsRegisterMode(false);
           clearFields(true);
-          setUsername(data.id || cleanUser);
-          setStatusKind('success');
-          setStatusMessage(
-            data.message ||
-              `Member berhasil terdaftar dengan ID: ${cleanUser}! Silakan Sign In`
-          );
+          setUsername(finalId);
+          setPasswordResetSignal((n) => n + 1);
+          setStatus({
+            kind: 'success',
+            text:
+              data.message ||
+              `Member berhasil terdaftar dengan ID: ${finalId}! Silakan Sign In`,
+          });
+          window.setTimeout(() => {
+            focusField(memberIdRef.current, true);
+          }, 10);
           return;
         }
 
@@ -177,15 +220,17 @@ export function LoginView({ isMobilePhone, onLoginSuccess }: LoginViewProps) {
         const cleanPengUser = pengelolaUser.trim();
         const cleanPengPass = pengelolaPass.trim();
         if (!cleanConfirm || !cleanPengUser || !cleanPengPass) {
-          setStatusKind('error');
-          setStatusMessage(
-            'Semua kolom termasuk otorisasi Pengelola wajib diisi!'
-          );
+          setStatus({
+            kind: 'error',
+            text: 'Semua kolom termasuk otorisasi Pengelola wajib diisi!',
+          });
           return;
         }
         if (cleanPass !== cleanConfirm) {
-          setStatusKind('error');
-          setStatusMessage('Konfirmasi password kasir tidak cocok!');
+          setStatus({
+            kind: 'error',
+            text: 'Konfirmasi password kasir tidak cocok!',
+          });
           return;
         }
 
@@ -206,18 +251,24 @@ export function LoginView({ isMobilePhone, onLoginSuccess }: LoginViewProps) {
           error?: string;
         };
         if (!res.ok) {
-          setStatusKind('error');
-          setStatusMessage(data.error || 'Gagal daftar kasir');
+          setStatus({
+            kind: 'error',
+            text: data.error || 'Gagal daftar kasir',
+          });
           return;
         }
 
         setIsRegisterMode(false);
         clearFields(false);
         setUsername(cleanUser);
-        setStatusKind('success');
-        setStatusMessage(
-          data.message || 'Kasir berhasil didaftarkan! Silakan Sign In'
-        );
+        setPasswordResetSignal((n) => n + 1);
+        setStatus({
+          kind: 'success',
+          text: data.message || 'Kasir berhasil didaftarkan! Silakan Sign In',
+        });
+        window.setTimeout(() => {
+          focusField(kasirUsernameRef.current, true);
+        }, 10);
         return;
       }
 
@@ -233,8 +284,10 @@ export function LoginView({ isMobilePhone, onLoginSuccess }: LoginViewProps) {
       });
       const data = (await res.json()) as SessionState & { error?: string };
       if (!res.ok) {
-        setStatusKind('error');
-        setStatusMessage(data.error || 'Login gagal');
+        setStatus({
+          kind: 'error',
+          text: data.error || 'Login gagal',
+        });
         return;
       }
 
@@ -244,10 +297,10 @@ export function LoginView({ isMobilePhone, onLoginSuccess }: LoginViewProps) {
         kasir: data.kasir ?? null,
       });
     } catch (err) {
-      setStatusKind('error');
-      setStatusMessage(
-        `Database Error: ${err instanceof Error ? err.message : String(err)}`
-      );
+      setStatus({
+        kind: 'error',
+        text: `Database Error: ${err instanceof Error ? err.message : String(err)}`,
+      });
     } finally {
       setSubmitting(false);
     }
@@ -262,46 +315,42 @@ export function LoginView({ isMobilePhone, onLoginSuccess }: LoginViewProps) {
     : 'LOGIN KASIR';
 
   return (
-    <div className="flex min-h-screen w-full flex-col bg-[#FAF6F0] text-[#2C1810] dark:bg-[#16110F] dark:text-[#FAF3EA] md:flex-row">
+    <div className="flex min-h-[100dvh] w-full flex-col bg-[#FAF6F0] text-[#2C1810] dark:bg-[#16110F] dark:text-[#FAF3EA] md:flex-row">
       {/* Left Brand Panel */}
-      <aside className="flex flex-col items-center justify-center gap-4 bg-gradient-to-br from-[#D9321F] via-[#961E11] to-[#541B0D] px-6 py-8 text-center dark:from-[#9E2113] dark:via-[#63180D] dark:to-[#361008] md:w-[400px] md:shrink-0 md:p-10 lg:w-[420px]">
-        <div className="flex h-[96px] w-[96px] items-center justify-center rounded-full border-[2.5px] border-[#F7C644] bg-[#FFF8EE] shadow-lg sm:h-[108px] sm:w-[108px]">
+      <aside className="flex flex-col items-center justify-center gap-3 bg-[linear-gradient(to_bottom_right,#D9321F,#961E11_58%,#541B0D)] px-5 py-6 text-center dark:bg-[linear-gradient(to_bottom_right,#9E2113,#63180D_58%,#361008)] md:w-[400px] md:shrink-0 md:gap-4 md:p-10 lg:w-[420px]">
+        <div className="flex h-[82px] w-[82px] items-center justify-center rounded-full border-[2.5px] border-[#F7C644] bg-[#FFF8EE] shadow-lg sm:h-[108px] sm:w-[108px]">
           <img
             src="/logo.png"
             alt="Rock Pizza Logo"
-            className="h-[68px] w-[68px] object-contain sm:h-[76px] sm:w-[76px]"
+            className="h-[58px] w-[58px] object-contain sm:h-[76px] sm:w-[76px]"
           />
         </div>
 
         <div className="space-y-1">
-          <h1 className="text-[28px] font-bold tracking-wide text-[#FFFDF9] sm:text-[32px]">
+          <h1 className="text-[26px] font-bold tracking-wide text-[#FFFDF9] sm:text-[32px]">
             ROCK PIZZA
           </h1>
-          <p className="text-[13px] font-bold text-[#FDE3A7]">
+          <p className="text-[12.5px] font-bold text-[#FDE3A7] sm:text-[13px]">
             Point of Sale &amp; Member Loyalty System
           </p>
         </div>
 
-        <hr className="w-[180px] border-[#FDE3A7]/35" />
+        <hr className="w-[160px] border-[#FDE3A7]/35 sm:w-[180px]" />
 
-        <p className="max-w-[290px] text-[12.5px] leading-relaxed text-[#FCECDD]">
+        <p className="max-w-[290px] text-[12px] leading-relaxed text-[#FCECDD] sm:text-[12.5px]">
           Seluruh kebutuhan restoran dalam satu aplikasi. Mudah digunakan,
           cepat, dan efisien
         </p>
       </aside>
 
       {/* Right Auth Area */}
-      <main className="relative flex flex-1 items-center justify-center p-5 sm:p-8">
-        <button
-          type="button"
-          onClick={toggleTheme}
-          className="absolute right-4 top-4 rounded-full border border-[#DECDB8] bg-white px-3.5 py-1.5 text-xs font-bold text-[#5C2412] shadow-sm transition hover:border-[#D9321F] hover:bg-[#FFF4E4] hover:text-[#D9321F] dark:border-[#4D3B31] dark:bg-[#2A201B] dark:text-[#F7C644] dark:hover:border-[#F7C644] dark:hover:bg-[#382A23] sm:right-6 sm:top-6"
-        >
-          {buttonText}
-        </button>
+      <main className="relative flex flex-1 flex-col items-center justify-center p-4 sm:p-8">
+        <div className="mb-3 flex w-full max-w-[430px] justify-end md:mb-0 md:w-auto md:max-w-none md:absolute md:right-6 md:top-6">
+          <ThemeToggleButton />
+        </div>
 
         {!showForm ? (
-          <div className="mt-8 w-full max-w-[430px] rounded-[18px] border-[1.5px] border-[#E4D6C4] bg-white px-6 py-8 shadow-[0_12px_32px_rgba(61,22,10,0.10)] dark:border-[#3D2F27] dark:bg-[#211A16] dark:shadow-[0_12px_32px_rgba(0,0,0,0.42)] sm:mt-0 sm:px-8">
+          <div className="w-full max-w-[430px] rounded-[18px] border-[1.5px] border-[#E4D6C4] bg-white px-5 py-7 shadow-[0_12px_32px_rgba(61,22,10,0.10)] dark:border-[#3D2F27] dark:bg-[#211A16] dark:shadow-[0_12px_32px_rgba(0,0,0,0.42)] sm:px-8 sm:py-8">
             <div className="flex flex-col items-center gap-4 text-center">
               <div className="space-y-1">
                 <h2 className="text-[22px] font-bold text-[#2C1810] dark:text-[#FAF3EA]">
@@ -321,12 +370,10 @@ export function LoginView({ isMobilePhone, onLoginSuccess }: LoginViewProps) {
                   className="flex min-h-[66px] w-full items-center gap-3.5 rounded-xl border-[1.5px] border-[#F4BFB5] bg-[#FFF3EF] px-4 py-2.5 text-left transition hover:border-[#D9321F] hover:bg-[#FFE6DF] dark:border-[#6B2C24] dark:bg-[#311B18] dark:hover:border-[#EB4A36] dark:hover:bg-[#3E211D]"
                 >
                   <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[10px] border border-[#F4BFB5] bg-[#FDE0D8] dark:border-[#8C3B30] dark:bg-[#4D241E]">
-                    <svg
-                      viewBox="0 0 24 24"
-                      className="h-5 w-5 fill-[#C92A18] dark:fill-[#FF9E8F]"
-                    >
-                      <path d={SVG_PATHS.USER} />
-                    </svg>
+                    <Icon
+                      name="USER"
+                      className="h-5 w-5 text-[#C92A18] dark:text-[#FF9E8F]"
+                    />
                   </div>
                   <div className="min-w-0 flex-1">
                     <div className="text-sm font-bold text-[#B52616] dark:text-[#FF9585]">
@@ -336,9 +383,10 @@ export function LoginView({ isMobilePhone, onLoginSuccess }: LoginViewProps) {
                       Cek poin aktif, tukar voucher &amp; riwayat pesanan
                     </div>
                   </div>
-                  <span className="text-base font-bold text-[#B52616] dark:text-[#FF9585]">
-                    →
-                  </span>
+                  <Icon
+                    name="CHEVRON_RIGHT"
+                    className="h-5 w-5 text-[#B52616] dark:text-[#FF9585]"
+                  />
                 </button>
 
                 {!isMobilePhone && (
@@ -357,12 +405,10 @@ export function LoginView({ isMobilePhone, onLoginSuccess }: LoginViewProps) {
                       className="flex min-h-[66px] w-full items-center gap-3.5 rounded-xl border-[1.5px] border-[#E7CE9F] bg-[#FDF7EC] px-4 py-2.5 text-left transition hover:border-[#D97724] hover:bg-[#FBF0D9] dark:border-[#5C4430] dark:bg-[#2D221A] dark:hover:border-[#F7C644] dark:hover:bg-[#3A2B20]"
                     >
                       <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[10px] border border-[#E7CE9F] bg-[#FAE7C4] dark:border-[#7D5D36] dark:bg-[#453322]">
-                        <svg
-                          viewBox="0 0 24 24"
-                          className="h-5 w-5 fill-[#6E2D12] dark:fill-[#F7C644]"
-                        >
-                          <path d={SVG_PATHS.RECEIPT} />
-                        </svg>
+                        <Icon
+                          name="RECEIPT"
+                          className="h-5 w-5 text-[#6E2D12] dark:text-[#F7C644]"
+                        />
                       </div>
                       <div className="min-w-0 flex-1">
                         <div className="text-sm font-bold text-[#4A1D0E] dark:text-[#FDE3A7]">
@@ -372,9 +418,10 @@ export function LoginView({ isMobilePhone, onLoginSuccess }: LoginViewProps) {
                           Input transaksi kasir &amp; manajemen restoran
                         </div>
                       </div>
-                      <span className="text-base font-bold text-[#4A1D0E] dark:text-[#FDE3A7]">
-                        →
-                      </span>
+                      <Icon
+                        name="CHEVRON_RIGHT"
+                        className="h-5 w-5 text-[#4A1D0E] dark:text-[#FDE3A7]"
+                      />
                     </button>
                   </>
                 )}
@@ -388,21 +435,22 @@ export function LoginView({ isMobilePhone, onLoginSuccess }: LoginViewProps) {
         ) : (
           <form
             onSubmit={handleSubmit}
-            className="mt-8 w-full max-w-[430px] rounded-[18px] border-[1.5px] border-[#E4D6C4] bg-white px-6 py-7 shadow-[0_12px_32px_rgba(61,22,10,0.10)] dark:border-[#3D2F27] dark:bg-[#211A16] dark:shadow-[0_12px_32px_rgba(0,0,0,0.42)] sm:mt-0 sm:px-8"
+            className="w-full max-w-[430px] rounded-[18px] border-[1.5px] border-[#E4D6C4] bg-white px-5 py-6 shadow-[0_12px_32px_rgba(61,22,10,0.10)] dark:border-[#3D2F27] dark:bg-[#211A16] dark:shadow-[0_12px_32px_rgba(0,0,0,0.42)] sm:px-8 sm:py-7"
           >
             <div className="flex flex-col gap-3.5">
-              <div className="flex items-center justify-between gap-2">
+              <div className="grid grid-cols-[auto_1fr_auto] items-center gap-2">
                 <button
                   type="button"
                   onClick={handleBack}
-                  className="rounded-lg border border-[#D9C8B4] bg-white px-2.5 py-1 text-[11px] font-bold text-[#5C3D2E] transition hover:bg-[#F4ECE1] dark:border-[#4F3E35] dark:bg-[#2B211C] dark:text-[#E8D8C8] dark:hover:bg-[#382B24]"
+                  className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-[#D9C8B4] bg-white px-2.5 py-1 text-[11.5px] font-bold text-[#5C3D2E] transition hover:bg-[#F4ECE1] dark:border-[#4F3E35] dark:bg-[#2B211C] dark:text-[#E8D8C8] dark:hover:bg-[#382B24]"
                 >
-                  ← Kembali
+                  <Icon name="ARROW_BACK" className="h-3.5 w-3.5" />
+                  <span>Kembali</span>
                 </button>
-                <h2 className="text-center text-[15px] font-bold text-[#2C1810] dark:text-[#FAF3EA]">
+                <h2 className="min-w-0 truncate text-center text-[15px] font-bold text-[#2C1810] dark:text-[#FAF3EA]">
                   {formTitle}
                 </h2>
-                <div className="w-[65px]" />
+                <div className="w-[72px]" aria-hidden="true" />
               </div>
 
               <hr className="border-[#E7DAC9] dark:border-[#3D2F27]" />
@@ -414,11 +462,11 @@ export function LoginView({ isMobilePhone, onLoginSuccess }: LoginViewProps) {
                       Nama Pelanggan:
                     </label>
                     <input
+                      ref={namaMemberRef}
                       type="text"
                       value={namaMember}
                       onChange={(e) => setNamaMember(e.target.value)}
                       placeholder="Masukkan nama lengkap"
-                      autoFocus
                       className="rp-input w-full"
                     />
                   </>
@@ -431,28 +479,37 @@ export function LoginView({ isMobilePhone, onLoginSuccess }: LoginViewProps) {
                     ? 'Nama Kasir:'
                     : 'Username:'}
                 </label>
-                <input
-                  type="text"
-                  readOnly={isMemberLogin && isRegisterMode}
-                  value={username}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    setUsername(
-                      isMemberLogin ? enforceMemberIdPrefix(val) : val
-                    );
-                  }}
-                  placeholder={
-                    isMemberLogin
-                      ? 'MBR-0001'
-                      : isRegisterMode
-                      ? 'Username kasir baru'
-                      : 'Masukkan username'
-                  }
-                  autoFocus={!isRegisterMode || !isMemberLogin}
-                  className={`${
-                    isMemberLogin && isRegisterMode ? 'rp-readonly' : 'rp-input'
-                  } w-full`}
-                />
+                {isMemberLogin && !isRegisterMode ? (
+                  <MemberIdInput
+                    ref={memberIdRef}
+                    value={username}
+                    onChange={setUsername}
+                    placeholder="MBR-0001"
+                    className="rp-input w-full"
+                  />
+                ) : (
+                  <input
+                    ref={
+                      isMemberLogin && isRegisterMode
+                        ? undefined
+                        : kasirUsernameRef
+                    }
+                    type="text"
+                    readOnly={isMemberLogin && isRegisterMode}
+                    value={username}
+                    onChange={(e) => setUsername(e.target.value)}
+                    placeholder={
+                      isMemberLogin
+                        ? 'MBR-0001'
+                        : isRegisterMode
+                        ? 'Username kasir baru'
+                        : 'Masukkan username'
+                    }
+                    className={`${
+                      isMemberLogin && isRegisterMode ? 'rp-readonly' : 'rp-input'
+                    } w-full`}
+                  />
+                )}
 
                 <label className="text-xs font-bold text-[#5C3D2E] dark:text-[#E3D3C3]">
                   Password:
@@ -461,6 +518,7 @@ export function LoginView({ isMobilePhone, onLoginSuccess }: LoginViewProps) {
                   value={password}
                   onChange={setPassword}
                   placeholder="Masukkan password"
+                  resetSignal={passwordResetSignal}
                 />
 
                 {isRegisterMode && (
@@ -472,6 +530,7 @@ export function LoginView({ isMobilePhone, onLoginSuccess }: LoginViewProps) {
                       value={confirmPassword}
                       onChange={setConfirmPassword}
                       placeholder="Ulangi password"
+                      resetSignal={passwordResetSignal}
                     />
                   </>
                 )}
@@ -496,6 +555,7 @@ export function LoginView({ isMobilePhone, onLoginSuccess }: LoginViewProps) {
                       value={pengelolaPass}
                       onChange={setPengelolaPass}
                       placeholder="Password pengelola"
+                      resetSignal={passwordResetSignal}
                     />
                   </>
                 )}
@@ -504,13 +564,9 @@ export function LoginView({ isMobilePhone, onLoginSuccess }: LoginViewProps) {
               <button
                 type="submit"
                 disabled={submitting}
-                className="mt-1 w-full rounded-lg bg-[#D9321F] py-2.5 text-[13px] font-bold text-white transition hover:bg-[#B52616] disabled:opacity-60 dark:bg-[#E33E2B] dark:hover:bg-[#C92E1C]"
+                className="mt-1 min-h-[44px] w-full rounded-lg bg-[#D9321F] py-2.5 text-[13px] font-bold text-white transition hover:bg-[#B52616] disabled:opacity-60 dark:bg-[#E33E2B] dark:hover:bg-[#C92E1C]"
               >
-                {submitting
-                  ? 'Memproses...'
-                  : isRegisterMode
-                  ? 'Daftar Sekarang'
-                  : 'Sign In'}
+                {isRegisterMode ? 'Daftar Sekarang' : 'Sign In'}
               </button>
 
               <div className="flex flex-wrap items-center justify-center gap-1.5 text-[11.5px]">
@@ -532,16 +588,13 @@ export function LoginView({ isMobilePhone, onLoginSuccess }: LoginViewProps) {
                 </button>
               </div>
 
-              {statusMessage && (
-                <p
-                  className={`text-center text-[11.5px] font-bold ${
-                    statusKind === 'success'
-                      ? 'text-[#38802E] dark:text-[#70D465]'
-                      : 'text-[#C92A18] dark:text-[#FF8274]'
-                  }`}
-                >
-                  {statusMessage}
-                </p>
+              {status && (
+                <div className="flex justify-center">
+                  <StatusMessage
+                    status={status}
+                    className="justify-center text-center text-[11.5px]"
+                  />
+                </div>
               )}
             </div>
           </form>

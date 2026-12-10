@@ -23,11 +23,22 @@
   }
 
   .rp-input {
-    @apply rounded-[7px] border border-[#D9C8B4] bg-[#FDFBF7] px-2.5 py-1.5 text-[13px] text-[#2C1810] placeholder-[#9A8272] outline-none transition focus:border-[#D9321F] focus:bg-white dark:border-[#4D3C33] dark:bg-[#2D231E] dark:text-[#FAF3EA] dark:placeholder-[#9C8678] dark:focus:border-[#F7C644] dark:focus:bg-[#352923];
+    @apply rounded-[7px] border border-[#D9C8B4] bg-[#FDFBF7] px-2.5 py-1.5 text-[13px] text-[#2C1810] placeholder-[#9A8272] outline-none transition focus:border-[#D9321F] focus:ring-[0.5px] focus:ring-[#D9321F] focus:bg-white dark:border-[#4D3C33] dark:bg-[#2D231E] dark:text-[#FAF3EA] dark:placeholder-[#9C8678] dark:focus:border-[#F7C644] dark:focus:ring-[#F7C644] dark:focus:bg-[#352923];
   }
 
   .rp-readonly {
     @apply rounded-[7px] border border-[#DFCEBA] bg-[#F1E7DA] px-2.5 py-1.5 text-[13px] font-bold text-[#4A2516] outline-none dark:border-[#4B3A31] dark:bg-[#332721] dark:text-[#F2E2D0];
+  }
+}
+
+/* Prevent iOS Safari auto-zoom on focused form controls (mobile) */
+@media (max-width: 767px) {
+  input,
+  select,
+  textarea,
+  .rp-input,
+  .rp-readonly {
+    font-size: 16px !important;
   }
 }
 

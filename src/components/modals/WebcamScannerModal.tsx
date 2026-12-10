@@ -1,30 +1,30 @@
 'use client';
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Icon, StatusMessage, type StatusState } from '@/components/ui/Icon';
 import {
   decodeVoucherCodeFromImageData,
   extractVoucherCodeFromFileName,
 } from '@/lib/code39';
-import { SVG_PATHS } from '@/lib/format';
 
 interface WebcamScannerModalProps {
   isOpen: boolean;
   onDetected: (kode: string) => void;
+  onShowAlert?: (title: string, msg: string) => void;
   onClose: () => void;
 }
 
 export function WebcamScannerModal({
   isOpen,
   onDetected,
+  onShowAlert,
   onClose,
 }: WebcamScannerModalProps) {
   const [step, setStep] = useState<'PERMISSION' | 'SCANNER'>('PERMISSION');
-  const [statusKind, setStatusKind] = useState<'info' | 'success' | 'error'>(
-    'info'
-  );
-  const [statusText, setStatusText] = useState(
-    'Menghubungkan ke kamera perangkat...'
-  );
+  const [status, setStatus] = useState<StatusState>({
+    kind: 'info',
+    text: 'Menghubungkan ke kamera laptop...',
+  });
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -32,6 +32,13 @@ export function WebcamScannerModal({
   const streamRef = useRef<MediaStream | null>(null);
   const scanIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!previewUrl) return;
+    return () => {
+      URL.revokeObjectURL(previewUrl);
+    };
+  }, [previewUrl]);
 
   const stopCamera = useCallback(() => {
     if (scanIntervalRef.current) {
@@ -50,18 +57,20 @@ export function WebcamScannerModal({
   const startLiveCamera = useCallback(async () => {
     stopCamera();
     setPreviewUrl(null);
-    setStatusKind('info');
-    setStatusText('Menghubungkan ke kamera perangkat...');
+    setStatus({
+      kind: 'info',
+      text: 'Menghubungkan ke kamera laptop...',
+    });
 
     if (
       typeof navigator === 'undefined' ||
       !navigator.mediaDevices ||
       !navigator.mediaDevices.getUserMedia
     ) {
-      setStatusKind('error');
-      setStatusText(
-        '✖ Kamera tidak didukung di browser ini. Gunakan tombol Pilih Gambar Barcode (.PNG)'
-      );
+      setStatus({
+        kind: 'error',
+        text: 'Kamera tidak terdeteksi di perangkat ini. Gunakan tombol Pilih Gambar Barcode (.PNG)',
+      });
       return;
     }
 
@@ -77,10 +86,10 @@ export function WebcamScannerModal({
         await videoRef.current.play().catch(() => {});
       }
 
-      setStatusKind('success');
-      setStatusText(
-        '📷 Kamera aktif! Arahkan barcode voucher ke tengah kamera...'
-      );
+      setStatus({
+        kind: 'success',
+        text: 'Kamera laptop aktif! Arahkan barcode voucher ke tengah kamera...',
+      });
 
       scanIntervalRef.current = setInterval(() => {
         const video = videoRef.current;
@@ -105,10 +114,10 @@ export function WebcamScannerModal({
         }
       }, 150);
     } catch {
-      setStatusKind('error');
-      setStatusText(
-        '✖ Gagal mengakses kamera (pastikan izin kamera browser aktif & tidak dipakai aplikasi lain)'
-      );
+      setStatus({
+        kind: 'error',
+        text: 'Gagal mengakses kamera (pastikan izin kamera browser aktif & tidak dipakai aplikasi lain)',
+      });
     }
   }, [onClose, onDetected, stopCamera]);
 
@@ -116,10 +125,13 @@ export function WebcamScannerModal({
     if (isOpen) {
       setStep('PERMISSION');
       setPreviewUrl(null);
-      setStatusKind('info');
-      setStatusText('Menghubungkan ke kamera perangkat...');
+      setStatus({
+        kind: 'info',
+        text: 'Menghubungkan ke kamera laptop...',
+      });
     } else {
       stopCamera();
+      setPreviewUrl(null);
     }
     return () => stopCamera();
   }, [isOpen, stopCamera]);
@@ -145,10 +157,10 @@ export function WebcamScannerModal({
         void startLiveCamera();
       }, 50);
     } else {
-      setStatusKind('info');
-      setStatusText(
-        "Akses kamera ditolak. Klik 'Aktifkan Kamera' atau pilih gambar barcode (.PNG)"
-      );
+      setStatus({
+        kind: 'info',
+        text: "Akses kamera ditolak. Klik 'Aktifkan Kamera' atau pilih gambar barcode (.PNG)",
+      });
     }
   };
 
@@ -180,15 +192,16 @@ export function WebcamScannerModal({
         onDetected(decoded);
         onClose();
       } else {
-        setStatusKind('error');
-        setStatusText(
-          '✖ Barcode tidak terbaca dari gambar tersebut. Pastikan gambar jelas'
-        );
+        setStatus({
+          kind: 'error',
+          text: 'Barcode tidak terbaca dari gambar tersebut. Pastikan gambar jelas',
+        });
       }
     };
     img.onerror = () => {
-      setStatusKind('error');
-      setStatusText('✖ Gagal membaca file gambar barcode');
+      const errText = 'File gambar tidak valid atau rusak.';
+      setStatus({ kind: 'error', text: errText });
+      onShowAlert?.('Gagal Membaca Gambar', errText);
     };
     img.src = objUrl;
   };
@@ -196,16 +209,15 @@ export function WebcamScannerModal({
   if (step === 'PERMISSION') {
     return (
       <div
-        className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-[2px]"
+        data-rp-modal="open"
+        className="fixed inset-0 z-50 flex items-center justify-center bg-[rgba(24,14,10,0.42)] p-4 dark:bg-[rgba(8,5,4,0.58)]"
         role="dialog"
         aria-modal="true"
       >
-        <div className="w-full max-w-[430px] rounded-2xl border-[1.5px] border-[#DECDB8] bg-white p-6 shadow-2xl dark:border-[#4A3930] dark:bg-[#241C18]">
+        <div className="max-h-[90dvh] w-full max-w-[430px] overflow-y-auto rounded-2xl border-[1.5px] border-[#DECDB8] bg-white p-6 shadow-2xl dark:border-[#4A3930] dark:bg-[#241C18]">
           <div className="flex flex-col items-center gap-3.5 text-center">
             <div className="flex h-14 w-14 items-center justify-center rounded-full border-[1.5px] border-[#F2C794] bg-[#FFF4E4] dark:border-[#734D28] dark:bg-[#3B2818]">
-              <svg viewBox="0 0 24 24" className="h-7 w-7 fill-[#D97724]">
-                <path d={SVG_PATHS.CAMERA} />
-              </svg>
+              <Icon name="CAMERA" className="h-7 w-7 text-[#D97724]" />
             </div>
 
             <h3 className="text-[16.5px] font-bold text-[#2C1810] dark:text-[#FAF3EA]">
@@ -218,7 +230,7 @@ export function WebcamScannerModal({
               }
             </div>
 
-            <div className="mt-1.5 flex w-full gap-3">
+            <div className="mt-1.5 flex w-full flex-col-reverse gap-3 sm:flex-row">
               <button
                 type="button"
                 onClick={() => handlePermissionDecision(false)}
@@ -229,9 +241,10 @@ export function WebcamScannerModal({
               <button
                 type="button"
                 onClick={() => handlePermissionDecision(true)}
-                className="h-[38px] flex-1 rounded-lg bg-[#D97724] px-4 text-xs font-bold text-white transition hover:bg-[#BA6017]"
+                className="inline-flex h-[38px] flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#D97724] px-4 text-xs font-bold text-white transition hover:bg-[#BA6017]"
               >
-                📷 Izinkan Kamera
+                <Icon name="CAMERA" className="h-4 w-4" />
+                <span>Izinkan Kamera</span>
               </button>
             </div>
           </div>
@@ -240,27 +253,27 @@ export function WebcamScannerModal({
     );
   }
 
-  const statusColorClass =
-    statusKind === 'success'
-      ? 'text-[#38802E] dark:text-[#70D465]'
-      : statusKind === 'error'
-      ? 'text-[#C92A18] dark:text-[#FF8274]'
-      : 'text-[#C46818] dark:text-[#F7C644]';
-
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-[2px]"
+      data-rp-modal="open"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[rgba(24,14,10,0.42)] p-4 dark:bg-[rgba(8,5,4,0.58)]"
       role="dialog"
       aria-modal="true"
     >
-      <div className="w-full max-w-[490px] rounded-2xl border-[1.5px] border-[#DECDB8] bg-white p-5 shadow-2xl dark:border-[#4A3930] dark:bg-[#241C18] sm:p-6">
+      <div className="max-h-[90dvh] w-full max-w-[490px] overflow-y-auto rounded-2xl border-[1.5px] border-[#DECDB8] bg-white p-5 shadow-2xl dark:border-[#4A3930] dark:bg-[#241C18] sm:p-6">
         <div className="flex flex-col items-center gap-3 text-center">
           <h3 className="text-[16.5px] font-bold text-[#2C1810] dark:text-[#FAF3EA]">
             SCAN BARCODE VOUCHER
           </h3>
-          <p className={`text-[12.5px] font-bold ${statusColorClass}`}>
-            {statusText}
-          </p>
+
+          <StatusMessage
+            status={
+              status.kind === 'info'
+                ? { kind: 'info', text: status.text }
+                : status
+            }
+            className="justify-center text-center"
+          />
 
           <div className="relative flex h-[265px] w-full items-center justify-center overflow-hidden rounded-[10px] border border-[#D9C8B4] bg-[#16110F] dark:border-[#4D3C33]">
             {previewUrl ? (
@@ -283,7 +296,7 @@ export function WebcamScannerModal({
           <input
             ref={fileInputRef}
             type="file"
-            accept="image/png,image/*"
+            accept=".png,image/png"
             onChange={handleFileChange}
             className="hidden"
           />
@@ -292,16 +305,21 @@ export function WebcamScannerModal({
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              className="h-9 rounded-lg bg-[#3F8C35] px-3.5 text-xs font-bold text-white transition hover:bg-[#32732A] dark:bg-[#46993B] dark:hover:bg-[#398030]"
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#3F8C35] px-3.5 text-xs font-bold text-white transition hover:bg-[#32732A] dark:bg-[#46993B] dark:hover:bg-[#398030]"
             >
-              📂 Pilih Gambar Barcode (.PNG)
+              <Icon name="FOLDER" className="h-4 w-4" />
+              <span>Pilih Gambar Barcode (.PNG)</span>
             </button>
             <button
               type="button"
-              onClick={() => void startLiveCamera()}
-              className="h-9 rounded-lg border border-[#F2C794] bg-[#FFF4E4] px-3 text-xs font-bold text-[#A84A10] transition hover:border-[#E08236] hover:bg-[#FCE6C9] dark:border-[#6B4828] dark:bg-[#3A281A] dark:text-[#F7C644] dark:hover:border-[#F7C644] dark:hover:bg-[#4C3420]"
+              onClick={() => {
+                stopCamera();
+                setStep('PERMISSION');
+              }}
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#F2C794] bg-[#FFF4E4] px-3 text-xs font-bold text-[#A84A10] transition hover:border-[#E08236] hover:bg-[#FCE6C9] dark:border-[#6B4828] dark:bg-[#3A281A] dark:text-[#F7C644] dark:hover:border-[#F7C644] dark:hover:bg-[#4C3420]"
             >
-              📷 Aktifkan Kamera
+              <Icon name="CAMERA" className="h-4 w-4" />
+              <span>Aktifkan Kamera</span>
             </button>
             <button
               type="button"

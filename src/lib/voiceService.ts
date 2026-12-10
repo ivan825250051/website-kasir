@@ -1,5 +1,24 @@
 import type { StrukDTO } from '@/models/types';
 
+export interface VoiceQueueState {
+  activeId: string | null;
+  queue: string[];
+}
+
+interface QueueItem {
+  id: string;
+  text: string;
+  audioPromise: Promise<string | null>;
+}
+
+const audioUrlCache = new Map<string, Promise<string | null>>();
+let pendingQueue: QueueItem[] = [];
+let activeItem: QueueItem | null = null;
+let processing = false;
+let currentAudio: HTMLAudioElement | null = null;
+let queueGeneration = 0;
+const listeners = new Set<(state: VoiceQueueState) => void>();
+
 function extractLast3Digits(idTransaksi?: string | null): string {
   if (!idTransaksi) return '000';
   const digitsOnly = idTransaksi.replace(/\D+/g, '');
@@ -21,6 +40,56 @@ function extractCleanCustomerName(struk: StrukDTO): string {
   return formatted.trim();
 }
 
+export function buildAnnouncementText(struk: StrukDTO): string {
+  const tigaDigit = extractLast3Digits(struk.idTransaksi);
+  const namaPelanggan = extractCleanCustomerName(struk);
+  return `Pesanan ${tigaDigit}, atas nama ${namaPelanggan}.`;
+}
+
+function getSnapshot(): VoiceQueueState {
+  return {
+    activeId: activeItem ? activeItem.id : null,
+    queue: pendingQueue.map((item) => item.id),
+  };
+}
+
+function notifyListeners(): void {
+  const snap = getSnapshot();
+  listeners.forEach((cb) => {
+    try {
+      cb(snap);
+    } catch {
+      // ignore listener errors
+    }
+  });
+}
+
+function fetchAndCacheTtsUrl(text: string): Promise<string | null> {
+  if (typeof window === 'undefined') return Promise.resolve(null);
+  const existing = audioUrlCache.get(text);
+  if (existing) return existing;
+
+  const promise = (async () => {
+    try {
+      const res = await fetch(`/api/tts?text=${encodeURIComponent(text)}`);
+      if (!res.ok) return null;
+      const blob = await res.blob();
+      if (blob.size <= 512) return null;
+      return URL.createObjectURL(blob);
+    } catch {
+      return null;
+    }
+  })().then((url) => {
+    if (!url) {
+      audioUrlCache.delete(text);
+    }
+    return url;
+  });
+
+  audioUrlCache.set(text, promise);
+  return promise;
+}
+
 async function playChime(): Promise<void> {
   if (typeof window === 'undefined') return;
   const AudioCtx =
@@ -31,7 +100,11 @@ async function playChime(): Promise<void> {
 
   try {
     const ctx = new AudioCtx();
-    const playTone = (freq: number, startOffset: number, durationSec: number) => {
+    const playTone = (
+      freq: number,
+      startOffset: number,
+      durationSec: number
+    ) => {
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
       osc.type = 'sine';
@@ -56,32 +129,34 @@ async function playChime(): Promise<void> {
   }
 }
 
-async function playGoogleTtsAudio(text: string): Promise<boolean> {
-  try {
-    const res = await fetch(`/api/tts?text=${encodeURIComponent(text)}`);
-    if (!res.ok) return false;
-    const blob = await res.blob();
-    const url = URL.createObjectURL(blob);
-
-    return await new Promise<boolean>((resolve) => {
-      const audio = new Audio(url);
-      audio.volume = 1.0;
-      const cleanup = (ok: boolean) => {
-        URL.revokeObjectURL(url);
-        resolve(ok);
-      };
-      audio.onended = () => cleanup(true);
-      audio.onerror = () => cleanup(false);
-      audio.play().catch(() => cleanup(false));
-    });
-  } catch {
-    return false;
-  }
+function playAudioUrl(url: string, gen: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    if (gen !== queueGeneration) {
+      resolve(false);
+      return;
+    }
+    const audio = new Audio(url);
+    audio.volume = 1.0;
+    currentAudio = audio;
+    const finish = (ok: boolean) => {
+      if (currentAudio === audio) {
+        currentAudio = null;
+      }
+      resolve(ok);
+    };
+    audio.onended = () => finish(true);
+    audio.onerror = () => finish(false);
+    audio.play().catch(() => finish(false));
+  });
 }
 
-function playWebSpeechFallback(text: string): Promise<void> {
+function playWebSpeechFallback(text: string, gen: number): Promise<void> {
   return new Promise((resolve) => {
-    if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+    if (
+      gen !== queueGeneration ||
+      typeof window === 'undefined' ||
+      !('speechSynthesis' in window)
+    ) {
       resolve();
       return;
     }
@@ -101,7 +176,6 @@ function playWebSpeechFallback(text: string): Promise<void> {
       utter.onend = () => resolve();
       utter.onerror = () => resolve();
       window.speechSynthesis.speak(utter);
-      // Safety timeout in case speechSynthesis hangs
       setTimeout(resolve, 6500);
     } catch {
       resolve();
@@ -109,14 +183,115 @@ function playWebSpeechFallback(text: string): Promise<void> {
   });
 }
 
-export async function playOrderCallAnnouncement(struk: StrukDTO): Promise<void> {
-  const tigaDigit = extractLast3Digits(struk.idTransaksi);
-  const namaPelanggan = extractCleanCustomerName(struk);
-  const kalimat = `Pesanan ${tigaDigit}, atas nama ${namaPelanggan}.`;
+async function processQueue(): Promise<void> {
+  if (processing) return;
+  processing = true;
 
-  await playChime();
-  const playedRemote = await playGoogleTtsAudio(kalimat);
-  if (!playedRemote) {
-    await playWebSpeechFallback(kalimat);
+  try {
+    while (pendingQueue.length > 0) {
+      const gen = queueGeneration;
+      const next = pendingQueue.shift() ?? null;
+      if (!next) break;
+      activeItem = next;
+      notifyListeners();
+
+      const audioUrl = await next.audioPromise;
+      if (gen !== queueGeneration) break;
+
+      await playChime();
+      if (gen !== queueGeneration) break;
+
+      const playedAudio = audioUrl ? await playAudioUrl(audioUrl, gen) : false;
+      if (!playedAudio && gen === queueGeneration) {
+        await playWebSpeechFallback(next.text, gen);
+      }
+
+      activeItem = null;
+      notifyListeners();
+
+      if (pendingQueue.length > 0 && gen === queueGeneration) {
+        await new Promise((resolve) => setTimeout(resolve, 350));
+      }
+    }
+  } finally {
+    activeItem = null;
+    processing = false;
+    notifyListeners();
   }
+}
+
+export function warmUpVoice(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if ('speechSynthesis' in window) {
+      window.speechSynthesis.getVoices();
+    }
+  } catch {
+    // ignore speechSynthesis errors
+  }
+}
+
+export function enqueue(id: string, text: string): void {
+  const cleanId = id.trim();
+  if (!cleanId) return;
+  if (activeItem?.id === cleanId || pendingQueue.some((i) => i.id === cleanId)) {
+    notifyListeners();
+    return;
+  }
+
+  const audioPromise = fetchAndCacheTtsUrl(text);
+  pendingQueue.push({ id: cleanId, text, audioPromise });
+  notifyListeners();
+  void processQueue();
+}
+
+export function enqueueStrukCall(struk: StrukDTO): void {
+  enqueue(struk.idTransaksi, buildAnnouncementText(struk));
+}
+
+export function batalkanAntrean(idTransaksi: string): void {
+  const cleanId = idTransaksi.trim();
+  if (!cleanId) return;
+  const beforeLen = pendingQueue.length;
+  pendingQueue = pendingQueue.filter((item) => item.id !== cleanId);
+  if (pendingQueue.length !== beforeLen) {
+    notifyListeners();
+  }
+}
+
+export function clearQueue(): void {
+  queueGeneration++;
+  pendingQueue = [];
+  activeItem = null;
+  if (currentAudio) {
+    try {
+      currentAudio.pause();
+      currentAudio.currentTime = 0;
+    } catch {
+      // ignore
+    }
+    currentAudio = null;
+  }
+  if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+    try {
+      window.speechSynthesis.cancel();
+    } catch {
+      // ignore
+    }
+  }
+  notifyListeners();
+}
+
+export function subscribeVoiceQueue(
+  onChange: (state: VoiceQueueState) => void
+): () => void {
+  listeners.add(onChange);
+  onChange(getSnapshot());
+  return () => {
+    listeners.delete(onChange);
+  };
+}
+
+export async function playOrderCallAnnouncement(struk: StrukDTO): Promise<void> {
+  enqueueStrukCall(struk);
 }

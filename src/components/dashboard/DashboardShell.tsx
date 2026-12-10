@@ -2,6 +2,8 @@
 
 import React, { useEffect, useState } from 'react';
 import type { DialogConfig } from '@/components/ui/DialogModal';
+import { Icon } from '@/components/ui/Icon';
+import { ThemeToggleButton } from '@/components/ui/ThemeToggleButton';
 import { DaftarMenuCatalogView } from '@/components/views/DaftarMenuCatalogView';
 import { KasirBuatMemberView } from '@/components/views/KasirBuatMemberView';
 import { KasirTransaksiView } from '@/components/views/KasirTransaksiView';
@@ -11,13 +13,12 @@ import { PengelolaMenuView } from '@/components/views/PengelolaMenuView';
 import { PengelolaPersonView } from '@/components/views/PengelolaPersonView';
 import { PengelolaVoucherView } from '@/components/views/PengelolaVoucherView';
 import { RiwayatStrukView } from '@/components/views/RiwayatStrukView';
-import { useTheme } from '@/context/ThemeContext';
 import {
   notifyKasirTabActive,
   notifyKasirTabUnloading,
-  openCustomerDisplayWindow,
   subscribeKasirPingResponder,
 } from '@/lib/customerDisplaySync';
+import type { IconName } from '@/lib/format';
 import type { MemberDTO, SessionState } from '@/models/types';
 
 type TabId =
@@ -37,6 +38,7 @@ type TabId =
 interface NavTab {
   id: TabId;
   label: string;
+  icon: IconName;
 }
 
 interface DashboardShellProps {
@@ -54,44 +56,34 @@ export function DashboardShell({
   onShowAlert,
   onOpenDialog,
 }: DashboardShellProps) {
-  const { buttonText, toggleTheme } = useTheme();
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-
   const tabs: NavTab[] =
     session.role === 'MEMBER'
       ? [
-          { id: 'TUKAR_POIN', label: 'Tukar Poin' },
-          { id: 'RIWAYAT_VOUCHER', label: 'Riwayat Voucher' },
-          { id: 'RIWAYAT_MEMBER', label: 'Riwayat Pesanan' },
-          { id: 'DAFTAR_MENU', label: 'Daftar Menu' },
+          { id: 'TUKAR_POIN', label: 'Tukar Poin', icon: 'GIFT' },
+          { id: 'RIWAYAT_VOUCHER', label: 'Riwayat Voucher', icon: 'TICKET' },
+          { id: 'RIWAYAT_MEMBER', label: 'Riwayat Pesanan', icon: 'RECEIPT' },
+          { id: 'DAFTAR_MENU', label: 'Daftar Menu', icon: 'PIZZA' },
         ]
       : session.role === 'KASIR'
       ? [
-          { id: 'TRANSAKSI_KASIR', label: 'Transaksi Kasir' },
-          { id: 'RIWAYAT_STRUK', label: 'Riwayat Struk' },
-          { id: 'BUAT_MEMBER', label: 'Buat Member' },
-          { id: 'DAFTAR_MENU', label: 'Daftar Menu' },
+          { id: 'TRANSAKSI_KASIR', label: 'Transaksi Kasir', icon: 'RECEIPT' },
+          { id: 'RIWAYAT_STRUK', label: 'Riwayat Struk', icon: 'RECEIPT' },
+          { id: 'BUAT_MEMBER', label: 'Buat Member', icon: 'USER' },
+          { id: 'DAFTAR_MENU', label: 'Daftar Menu', icon: 'PIZZA' },
         ]
       : [
-          { id: 'KELOLA_MENU', label: 'Kelola Menu' },
-          { id: 'KELOLA_MEMBER', label: 'Kelola Member' },
-          { id: 'KELOLA_KASIR', label: 'Kelola Kasir' },
-          { id: 'KELOLA_VOUCHER', label: 'Kelola Voucher' },
-          { id: 'KELOLA_TRANSAKSI', label: 'Kelola Transaksi' },
+          { id: 'KELOLA_MENU', label: 'Kelola Menu', icon: 'PIZZA' },
+          { id: 'KELOLA_MEMBER', label: 'Kelola Member', icon: 'USER' },
+          { id: 'KELOLA_KASIR', label: 'Kelola Kasir', icon: 'KEY' },
+          { id: 'KELOLA_VOUCHER', label: 'Kelola Voucher', icon: 'TICKET' },
+          { id: 'KELOLA_TRANSAKSI', label: 'Kelola Transaksi', icon: 'RECEIPT' },
         ];
 
-  const defaultTab: TabId =
-    session.role === 'MEMBER'
-      ? 'TUKAR_POIN'
-      : session.role === 'KASIR'
-      ? 'TRANSAKSI_KASIR'
-      : 'KELOLA_MENU';
-
-  const [activeTab, setActiveTab] = useState<TabId>(defaultTab);
+  const [activeTab, setActiveTab] = useState<TabId | null>(null);
 
   useEffect(() => {
-    setActiveTab(defaultTab);
-  }, [defaultTab]);
+    setActiveTab(null);
+  }, [session.role]);
 
   // Keep Kasir online status accurate across page load & tab close
   useEffect(() => {
@@ -151,10 +143,6 @@ export function DashboardShell({
     };
   }, [session.role]);
 
-  const openCustomerDisplay = () => {
-    openCustomerDisplayWindow();
-  };
-
   const activeUserLabel =
     session.role === 'MEMBER'
       ? `Member: ${session.member?.nama ?? '-'}`
@@ -162,226 +150,301 @@ export function DashboardShell({
       ? `Pengelola: ${session.kasir?.username ?? '-'}`
       : `Kasir: ${session.kasir?.username ?? '-'}`;
 
-  const renderSidebarContent = () => (
-    <div className="flex h-full flex-col gap-2.5 bg-gradient-to-b from-[#D9321F] to-[#B52212] p-4 dark:from-[#211410] dark:to-[#160D0A]">
-      <div className="flex items-center gap-2.5">
-        <div className="flex h-[46px] w-[46px] shrink-0 items-center justify-center rounded-full border-2 border-[#F7C644] bg-[#FFF8EE]">
-          <img
-            src="/logo.png"
-            alt="Rock Pizza"
-            className="h-[34px] w-[34px] object-contain"
-          />
-        </div>
-        <div>
-          <div className="text-lg font-bold leading-tight text-[#FFFDF9]">
-            ROCK PIZZA
-          </div>
-          <div className="text-[10.5px] font-bold text-[#FDE3A7] dark:text-[#F7C644]">
-            SELALU DI HATI
-          </div>
-        </div>
-      </div>
+  const welcomeName =
+    session.role === 'MEMBER'
+      ? session.member?.nama?.trim() || 'Pengguna'
+      : session.kasir?.username?.trim() || 'Pengguna';
 
-      <hr className="border-[#FFF8EE]/30 dark:border-[#FDE3A7]/20" />
-
-      <nav className="flex flex-col gap-2">
-        {tabs.map((tab) => {
-          const isActive = activeTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => {
-                setActiveTab(tab.id);
-                setMobileMenuOpen(false);
-              }}
-              className={
-                isActive
-                  ? 'w-full rounded-[9px] border border-[#E0A822] bg-[#F7C644] px-3.5 py-2.5 text-left text-[13px] font-bold text-[#3D160A] shadow-md transition dark:text-[#2B1107]'
-                  : 'w-full rounded-[9px] border border-[#FFF8EE]/15 bg-[#4A1209]/25 px-3.5 py-2.5 text-left text-[13px] font-bold text-[#FFFDF9] transition hover:border-[#F7C644] hover:bg-[#F7C644]/25 dark:border-transparent dark:bg-[#FFF3E5]/5 dark:text-[#E6D5C3] dark:hover:border-[#F7C644]/40 dark:hover:bg-[#F7C644]/15 dark:hover:text-[#FFFDF9]'
-              }
-            >
-              {tab.label}
-            </button>
-          );
-        })}
-
-        {session.role === 'KASIR' && (
-          <button
-            type="button"
-            onClick={openCustomerDisplay}
-            className="mt-1 w-full rounded-[9px] border border-[#FDE3A7]/40 bg-[#4A1209]/35 px-3.5 py-2 text-left text-xs font-bold text-[#FDE3A7] transition hover:border-[#F7C644] hover:bg-[#F7C644]/20"
-          >
-            🖥 Layar Pelanggan
-          </button>
-        )}
-      </nav>
-
-      <div className="flex-1" />
-
-      <div className="rounded-[10px] border border-[#FFF8EE]/30 bg-[#4A1209]/25 px-3 py-2.5 dark:border-[#F7C644]/25 dark:bg-[#FFF3E5]/5">
-        <div className="break-words text-[12.5px] font-bold text-[#FFFDF9]">
-          {activeUserLabel}
-        </div>
-      </div>
-
-      <button
-        type="button"
-        onClick={toggleTheme}
-        className="w-full rounded-lg border border-[#F7C644]/50 bg-[#4A1209]/30 px-3 py-2 text-xs font-bold text-[#FFF4D6] transition hover:bg-[#F7C644]/25 hover:text-[#FFFDF9] dark:border-[#F7C644]/35 dark:bg-[#FFF8EE]/10 dark:text-[#FDE3A7]"
-      >
-        {buttonText}
-      </button>
-
-      <button
-        type="button"
-        onClick={onLogout}
-        className="w-full rounded-lg bg-[#3D160A] px-3 py-2 text-[12.5px] font-bold text-[#FFFDF9] transition hover:bg-[#290E06] dark:bg-[#D9321F] dark:hover:bg-[#B52616]"
-      >
-        Logout
-      </button>
-    </div>
-  );
+  const welcomeDescription =
+    session.role === 'MEMBER'
+      ? 'Selamat datang di layanan loyalitas Rock Pizza. Silakan pilih menu di samping untuk menukar poin, melihat riwayat voucher, atau mengecek pesanan Anda.'
+      : session.role === 'KASIR'
+      ? 'Selamat datang kembali! Silakan pilih menu di samping untuk mulai mencatat transaksi pelanggan, memantau riwayat struk, atau mendaftarkan member baru.'
+      : 'Selamat datang di panel manajemen Rock Pizza. Silakan pilih menu di samping untuk mengelola daftar menu, akun member, akun kasir, voucher, maupun transaksi.';
 
   return (
-    <div className="flex h-screen w-full flex-col overflow-hidden bg-[#FAF6F0] text-[#2C1810] dark:bg-[#16110F] dark:text-[#FAF3EA] md:flex-row">
-      {/* Mobile Header Bar */}
-      <header className="flex items-center justify-between bg-gradient-to-r from-[#D9321F] to-[#B52212] px-4 py-3 text-white shadow-md dark:from-[#211410] dark:to-[#160D0A] md:hidden">
-        <div className="flex items-center gap-2.5">
-          <div className="flex h-9 w-9 items-center justify-center rounded-full border border-[#F7C644] bg-[#FFF8EE]">
+    <div className="flex h-[100dvh] w-full flex-col overflow-hidden bg-[#FAF6F0] text-[#2C1810] dark:bg-[#16110F] dark:text-[#FAF3EA] md:flex-row">
+      {/* Compact Mobile Header Bar */}
+      <header className="flex shrink-0 items-center justify-between gap-2 bg-gradient-to-r from-[#D9321F] to-[#B52212] px-3.5 py-2.5 text-white shadow-md dark:from-[#211410] dark:to-[#160D0A] md:hidden">
+        <div className="flex min-w-0 flex-1 items-center gap-2.5">
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[#F7C644] bg-[#FFF8EE]">
             <img
               src="/logo.png"
               alt="Rock Pizza"
               className="h-6 w-6 object-contain"
             />
           </div>
-          <div>
-            <div className="text-sm font-bold leading-tight">ROCK PIZZA</div>
-            <div className="text-[10px] font-semibold text-[#FDE3A7]">
+          <div className="min-w-0 flex-1">
+            <div className="truncate text-sm font-bold leading-tight">
+              ROCK PIZZA
+            </div>
+            <div className="truncate text-[11px] font-semibold text-[#FDE3A7]">
               {activeUserLabel}
             </div>
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex shrink-0 items-center gap-1.5">
+          <ThemeToggleButton compact />
           <button
             type="button"
-            onClick={toggleTheme}
-            className="rounded-full border border-[#F7C644]/50 bg-[#4A1209]/40 px-2.5 py-1 text-[11px] font-bold text-[#FFF4D6]"
+            onClick={onLogout}
+            aria-label="Logout"
+            title="Logout"
+            className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-white/25 bg-[#3D160A] text-[#FFFDF9] transition hover:bg-[#290E06] dark:bg-[#D9321F] dark:hover:bg-[#B52616]"
           >
-            {buttonText}
-          </button>
-          <button
-            type="button"
-            onClick={() => setMobileMenuOpen((v) => !v)}
-            aria-label="Toggle Menu"
-            className="rounded-lg border border-white/25 bg-black/20 px-3 py-1.5 text-xs font-bold"
-          >
-            {mobileMenuOpen ? '✕' : '☰ Menu'}
+            <Icon name="LOGOUT" className="h-4 w-4" />
           </button>
         </div>
       </header>
 
-      {/* Mobile Drawer */}
-      {mobileMenuOpen && (
-        <div className="fixed inset-0 z-40 flex md:hidden">
-          <div className="h-full w-[250px] shrink-0 shadow-2xl">
-            {renderSidebarContent()}
-          </div>
-          <div
-            className="flex-1 bg-black/50"
-            onClick={() => setMobileMenuOpen(false)}
-          />
-        </div>
-      )}
-
       {/* Desktop Sidebar */}
       <aside className="hidden h-full w-[232px] shrink-0 border-r border-[#961B0E] dark:border-[#3A2720] md:block">
-        {renderSidebarContent()}
+        <div className="flex h-full flex-col gap-2.5 bg-gradient-to-b from-[#D9321F] to-[#B52212] p-4 dark:from-[#211410] dark:to-[#160D0A]">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-[46px] w-[46px] shrink-0 items-center justify-center rounded-full border-2 border-[#F7C644] bg-[#FFF8EE]">
+              <img
+                src="/logo.png"
+                alt="Rock Pizza"
+                className="h-[34px] w-[34px] object-contain"
+              />
+            </div>
+            <div>
+              <div className="text-lg font-bold leading-tight text-[#FFFDF9]">
+                ROCK PIZZA
+              </div>
+              <div className="text-[10.5px] font-bold text-[#FDE3A7] dark:text-[#F7C644]">
+                SELALU DI HATI
+              </div>
+            </div>
+          </div>
+
+          <hr className="border-[#FFF8EE]/30 dark:border-[#FDE3A7]/20" />
+
+          <nav className="flex flex-col gap-2">
+            {tabs.map((tab) => {
+              const isActive = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActiveTab(tab.id)}
+                  className={
+                    isActive
+                      ? 'w-full rounded-[9px] border border-[#E0A822] bg-[#F7C644] px-3.5 py-2.5 text-left text-[13px] font-bold text-[#3D160A] shadow-md transition dark:text-[#2B1107]'
+                      : 'w-full rounded-[9px] border border-[#FFF8EE]/15 bg-[#4A1209]/25 px-3.5 py-2.5 text-left text-[13px] font-bold text-[#FFFDF9] transition hover:border-[#F7C644] hover:bg-[#F7C644]/25 dark:border-transparent dark:bg-[#FFF3E5]/5 dark:text-[#E6D5C3] dark:hover:border-[#F7C644]/40 dark:hover:bg-[#F7C644]/15 dark:hover:text-[#FFFDF9]'
+                  }
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
+          </nav>
+
+          <div className="flex-1" />
+
+          <div className="rounded-[10px] border border-[#FFF8EE]/30 bg-[#4A1209]/25 px-3 py-2.5 dark:border-[#F7C644]/25 dark:bg-[#FFF3E5]/5">
+            <div className="break-words text-[12.5px] font-bold text-[#FFFDF9]">
+              {activeUserLabel}
+            </div>
+          </div>
+
+          <ThemeToggleButton variant="sidebar" />
+
+          <button
+            type="button"
+            onClick={onLogout}
+            className="w-full rounded-lg bg-[#3D160A] px-3 py-2 text-[12.5px] font-bold text-[#FFFDF9] transition hover:bg-[#290E06] dark:bg-[#D9321F] dark:hover:bg-[#B52616]"
+          >
+            Logout
+          </button>
+        </div>
       </aside>
 
-      {/* Main Content */}
-      <main className="flex-1 overflow-y-auto bg-[#FAF6F0] pt-1 dark:bg-[#16110F]">
-        {activeTab === 'TUKAR_POIN' && session.member && (
-          <MemberTukarPoinView
-            member={session.member}
-            onMemberUpdated={onUpdateMember}
-            onShowAlert={onShowAlert}
-          />
+      {/* Main Content (Cached views hidden with CSS so tab switches never wipe edits/cart/undo) */}
+      <main className="flex-1 overflow-y-auto bg-[#FAF6F0] pb-[calc(68px+env(safe-area-inset-bottom))] pt-1 dark:bg-[#16110F] md:pb-0">
+        {activeTab === null && (
+          <div className="flex min-h-full items-center justify-center p-6">
+            <div className="flex max-w-[560px] flex-col items-center gap-4 p-4 text-center sm:p-6">
+              <div className="flex h-[120px] w-[120px] items-center justify-center rounded-full border-[2.5px] border-[#F7C644] bg-[#FFF8EE] shadow-md">
+                <img
+                  src="/logo.png"
+                  alt="Rock Pizza Logo"
+                  className="h-[84px] w-[84px] object-contain"
+                />
+              </div>
+              <span className="rounded-full border border-[#F2C794] bg-[#FFF4E4] px-3.5 py-1 text-[11.5px] font-bold text-[#A84A10] dark:border-[#6B4828] dark:bg-[#3A281A] dark:text-[#F7C644]">
+                {`ROCK PIZZA  •  ${session.role}`}
+              </span>
+              <h1 className="text-[24px] font-bold text-[#2C1810] dark:text-[#FAF3EA] sm:text-[26px]">
+                {`Selamat Datang, ${welcomeName}!`}
+              </h1>
+              <hr className="w-[200px] border-[#E7DAC9] dark:border-[#3D2F27]" />
+              <p className="max-w-[460px] text-[14px] leading-relaxed text-[#5C4334] dark:text-[#C9B4A4]">
+                {welcomeDescription}
+              </p>
+              <div className="hidden items-center gap-2 rounded-full border border-[#DFCEB8] bg-[#EFE5D8] px-4 py-2 text-[12px] font-bold text-[#5C3D2E] dark:border-[#42332B] dark:bg-[#2B221D] dark:text-[#E3D3C3] md:inline-flex">
+                <Icon name="ARROW_BACK" className="h-4 w-4" />
+                <span>Pilih menu pada panel sebelah kiri untuk memulai</span>
+              </div>
+              <div className="inline-flex items-center gap-2 rounded-full border border-[#DFCEB8] bg-[#EFE5D8] px-4 py-2 text-[12px] font-bold text-[#5C3D2E] dark:border-[#42332B] dark:bg-[#2B221D] dark:text-[#E3D3C3] md:hidden">
+                <span>Pilih menu pada navigasi di bawah untuk memulai</span>
+              </div>
+            </div>
+          </div>
         )}
-        {activeTab === 'RIWAYAT_VOUCHER' && session.member && (
-          <MemberRiwayatVoucherView
-            member={session.member}
-            onShowAlert={onShowAlert}
-          />
+
+        {session.role === 'MEMBER' && session.member && (
+          <>
+            <div className={activeTab === 'TUKAR_POIN' ? 'h-full' : 'hidden'}>
+              <MemberTukarPoinView
+                member={session.member}
+                isActive={activeTab === 'TUKAR_POIN'}
+                onMemberUpdated={onUpdateMember}
+                onShowAlert={onShowAlert}
+              />
+            </div>
+            <div className={activeTab === 'RIWAYAT_VOUCHER' ? 'h-full' : 'hidden'}>
+              <MemberRiwayatVoucherView
+                member={session.member}
+                isActive={activeTab === 'RIWAYAT_VOUCHER'}
+                onShowAlert={onShowAlert}
+              />
+            </div>
+            <div className={activeTab === 'RIWAYAT_MEMBER' ? 'h-full' : 'hidden'}>
+              <RiwayatStrukView
+                mode="RIWAYAT_MEMBER"
+                isActive={activeTab === 'RIWAYAT_MEMBER'}
+                activeMember={session.member}
+                activeKasir={null}
+                onShowAlert={onShowAlert}
+                onOpenDialog={onOpenDialog}
+              />
+            </div>
+            <div className={activeTab === 'DAFTAR_MENU' ? 'h-full' : 'hidden'}>
+              <DaftarMenuCatalogView
+                isActive={activeTab === 'DAFTAR_MENU'}
+                onShowAlert={onShowAlert}
+              />
+            </div>
+          </>
         )}
-        {activeTab === 'RIWAYAT_MEMBER' && (
-          <RiwayatStrukView
-            mode="RIWAYAT_MEMBER"
-            activeMember={session.member}
-            activeKasir={null}
-            onShowAlert={onShowAlert}
-            onOpenDialog={onOpenDialog}
-          />
+
+        {session.role === 'KASIR' && session.kasir && (
+          <>
+            <div className={activeTab === 'TRANSAKSI_KASIR' ? 'h-full' : 'hidden'}>
+              <KasirTransaksiView
+                kasir={session.kasir}
+                isActive={activeTab === 'TRANSAKSI_KASIR'}
+                onShowAlert={onShowAlert}
+              />
+            </div>
+            <div className={activeTab === 'RIWAYAT_STRUK' ? 'h-full' : 'hidden'}>
+              <RiwayatStrukView
+                mode="RIWAYAT"
+                isActive={activeTab === 'RIWAYAT_STRUK'}
+                activeMember={null}
+                activeKasir={session.kasir}
+                onShowAlert={onShowAlert}
+                onOpenDialog={onOpenDialog}
+              />
+            </div>
+            <div className={activeTab === 'BUAT_MEMBER' ? 'h-full' : 'hidden'}>
+              <KasirBuatMemberView
+                isActive={activeTab === 'BUAT_MEMBER'}
+                onShowAlert={onShowAlert}
+              />
+            </div>
+            <div className={activeTab === 'DAFTAR_MENU' ? 'h-full' : 'hidden'}>
+              <DaftarMenuCatalogView
+                isActive={activeTab === 'DAFTAR_MENU'}
+                onShowAlert={onShowAlert}
+              />
+            </div>
+          </>
         )}
-        {activeTab === 'DAFTAR_MENU' && (
-          <DaftarMenuCatalogView onShowAlert={onShowAlert} />
-        )}
-        {activeTab === 'TRANSAKSI_KASIR' && session.kasir && (
-          <KasirTransaksiView
-            kasir={session.kasir}
-            onOpenCustomerDisplay={openCustomerDisplay}
-            onShowAlert={onShowAlert}
-          />
-        )}
-        {activeTab === 'RIWAYAT_STRUK' && (
-          <RiwayatStrukView
-            mode="RIWAYAT"
-            activeMember={null}
-            activeKasir={session.kasir}
-            onShowAlert={onShowAlert}
-            onOpenDialog={onOpenDialog}
-          />
-        )}
-        {activeTab === 'BUAT_MEMBER' && (
-          <KasirBuatMemberView onShowAlert={onShowAlert} />
-        )}
-        {activeTab === 'KELOLA_MENU' && (
-          <PengelolaMenuView
-            onShowAlert={onShowAlert}
-            onOpenDialog={onOpenDialog}
-          />
-        )}
-        {activeTab === 'KELOLA_MEMBER' && (
-          <PengelolaPersonView
-            isKasirMode={false}
-            onShowAlert={onShowAlert}
-            onOpenDialog={onOpenDialog}
-          />
-        )}
-        {activeTab === 'KELOLA_KASIR' && (
-          <PengelolaPersonView
-            isKasirMode={true}
-            onShowAlert={onShowAlert}
-            onOpenDialog={onOpenDialog}
-          />
-        )}
-        {activeTab === 'KELOLA_VOUCHER' && (
-          <PengelolaVoucherView
-            onShowAlert={onShowAlert}
-            onOpenDialog={onOpenDialog}
-          />
-        )}
-        {activeTab === 'KELOLA_TRANSAKSI' && (
-          <RiwayatStrukView
-            mode="KELOLA_TRANSAKSI"
-            activeMember={null}
-            activeKasir={session.kasir}
-            onShowAlert={onShowAlert}
-            onOpenDialog={onOpenDialog}
-          />
+
+        {session.role === 'PENGELOLA' && (
+          <>
+            <div className={activeTab === 'KELOLA_MENU' ? 'h-full' : 'hidden'}>
+              <PengelolaMenuView
+                isActive={activeTab === 'KELOLA_MENU'}
+                onShowAlert={onShowAlert}
+                onOpenDialog={onOpenDialog}
+              />
+            </div>
+            <div className={activeTab === 'KELOLA_MEMBER' ? 'h-full' : 'hidden'}>
+              <PengelolaPersonView
+                key="kelola-member"
+                isKasirMode={false}
+                isActive={activeTab === 'KELOLA_MEMBER'}
+                onShowAlert={onShowAlert}
+                onOpenDialog={onOpenDialog}
+              />
+            </div>
+            <div className={activeTab === 'KELOLA_KASIR' ? 'h-full' : 'hidden'}>
+              <PengelolaPersonView
+                key="kelola-kasir"
+                isKasirMode={true}
+                isActive={activeTab === 'KELOLA_KASIR'}
+                onShowAlert={onShowAlert}
+                onOpenDialog={onOpenDialog}
+              />
+            </div>
+            <div className={activeTab === 'KELOLA_VOUCHER' ? 'h-full' : 'hidden'}>
+              <PengelolaVoucherView
+                isActive={activeTab === 'KELOLA_VOUCHER'}
+                onShowAlert={onShowAlert}
+                onOpenDialog={onOpenDialog}
+              />
+            </div>
+            <div className={activeTab === 'KELOLA_TRANSAKSI' ? 'h-full' : 'hidden'}>
+              <RiwayatStrukView
+                mode="KELOLA_TRANSAKSI"
+                isActive={activeTab === 'KELOLA_TRANSAKSI'}
+                activeMember={null}
+                activeKasir={session.kasir}
+                onShowAlert={onShowAlert}
+                onOpenDialog={onOpenDialog}
+              />
+            </div>
+          </>
         )}
       </main>
+
+      {/* Mobile Bottom Navigation */}
+      <nav
+        aria-label="Navigasi utama"
+        style={{
+          gridTemplateColumns: `repeat(${tabs.length}, minmax(0, 1fr))`,
+        }}
+        className="fixed inset-x-0 bottom-0 z-30 grid border-t border-[#E4D6C4] bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-sm dark:border-[#3D2F27] dark:bg-[#211A16]/95 md:hidden"
+      >
+        {tabs.map((tab) => {
+          const isActive = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setActiveTab(tab.id)}
+              className={`flex min-h-[54px] flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-center transition ${
+                isActive
+                  ? 'text-[#D9321F] dark:text-[#F7C644]'
+                  : 'text-[#755B4C] hover:text-[#2C1810] dark:text-[#BFA999] dark:hover:text-[#FAF3EA]'
+              }`}
+            >
+              <Icon name={tab.icon} className="h-5 w-5" />
+              <span
+                className={`line-clamp-1 max-w-full text-[10px] leading-tight ${
+                  isActive ? 'font-bold' : 'font-medium'
+                }`}
+              >
+                {tab.label}
+              </span>
+            </button>
+          );
+        })}
+      </nav>
     </div>
   );
 }

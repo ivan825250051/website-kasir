@@ -77,6 +77,9 @@ export async function POST(req: NextRequest) {
     });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
+    if (message.includes('sedang aktif di perangkat lain')) {
+      return NextResponse.json({ error: message }, { status: 409 });
+    }
     return NextResponse.json(
       { error: `Database Error: ${message}` },
       { status: 500 }

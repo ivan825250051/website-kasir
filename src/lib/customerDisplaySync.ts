@@ -11,7 +11,9 @@ export type CustomerDisplayMode = 'BRANDING' | 'QRIS' | 'SUCCESS';
 export type CustomerDisplayControlType =
   | 'CLOSE'
   | 'KASIR_UNLOADING'
-  | 'KASIR_ACTIVE';
+  | 'KASIR_ACTIVE'
+  | 'DISPLAY_ALIVE'
+  | 'DISPLAY_CLOSED';
 
 export interface CustomerDisplayState {
   mode: CustomerDisplayMode;
@@ -39,8 +41,10 @@ const CHANNEL_NAME = 'rockpizza_customer_display';
 const STORAGE_KEY = 'rockpizza_customer_display_state';
 const HEARTBEAT_KEY = 'rockpizza_kasir_heartbeat';
 const UNLOAD_KEY = 'rockpizza_kasir_unloading';
+const DISPLAY_ALIVE_KEY = 'rockpizza_customer_display_alive';
 
 let customerDisplayWindowRef: Window | null = null;
+const displayPresenceListeners = new Set<(isOpen: boolean) => void>();
 
 export const DEFAULT_CUSTOMER_DISPLAY_STATE: CustomerDisplayState = {
   mode: 'BRANDING',
@@ -138,6 +142,108 @@ export function readLastKasirHeartbeat(): number {
   }
 }
 
+export function readLastDisplayAlive(): number {
+  if (typeof window === 'undefined') return 0;
+  try {
+    const raw = window.localStorage.getItem(DISPLAY_ALIVE_KEY);
+    if (!raw) return 0;
+    const parsed = Number(raw);
+    return Number.isFinite(parsed) ? parsed : 0;
+  } catch {
+    return 0;
+  }
+}
+
+export function isCustomerDisplayOpenNow(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    if (customerDisplayWindowRef && !customerDisplayWindowRef.closed) {
+      return true;
+    }
+  } catch {
+    // ignore cross-window access
+  }
+  const alive = readLastDisplayAlive();
+  return alive > 0 && Date.now() - alive < 4000;
+}
+
+function notifyPresenceListeners(): void {
+  const open = isCustomerDisplayOpenNow();
+  displayPresenceListeners.forEach((cb) => {
+    try {
+      cb(open);
+    } catch {
+      // ignore listener errors
+    }
+  });
+}
+
+export function notifyDisplayAlive(): void {
+  if (typeof window === 'undefined') return;
+  const now = Date.now();
+  try {
+    window.localStorage.setItem(DISPLAY_ALIVE_KEY, String(now));
+  } catch {
+    // ignore
+  }
+  postControlMessage('DISPLAY_ALIVE', now);
+}
+
+export function notifyDisplayClosed(): void {
+  if (typeof window === 'undefined') return;
+  const now = Date.now();
+  try {
+    window.localStorage.removeItem(DISPLAY_ALIVE_KEY);
+  } catch {
+    // ignore
+  }
+  postControlMessage('DISPLAY_CLOSED', now);
+}
+
+export function subscribeDisplayPresence(
+  onChange: (isOpen: boolean) => void
+): () => void {
+  if (typeof window === 'undefined') return () => {};
+  displayPresenceListeners.add(onChange);
+  onChange(isCustomerDisplayOpenNow());
+
+  let bc: BroadcastChannel | null = null;
+  if ('BroadcastChannel' in window) {
+    try {
+      bc = new BroadcastChannel(CHANNEL_NAME);
+      bc.onmessage = (event) => {
+        if (
+          isControlMessage(event.data) &&
+          (event.data.__rpControl === 'DISPLAY_ALIVE' ||
+            event.data.__rpControl === 'DISPLAY_CLOSED')
+        ) {
+          onChange(isCustomerDisplayOpenNow());
+        }
+      };
+    } catch {
+      bc = null;
+    }
+  }
+
+  const onStorage = (e: StorageEvent) => {
+    if (e.key === DISPLAY_ALIVE_KEY) {
+      onChange(isCustomerDisplayOpenNow());
+    }
+  };
+  window.addEventListener('storage', onStorage);
+
+  const pollTimer = window.setInterval(() => {
+    onChange(isCustomerDisplayOpenNow());
+  }, 1000);
+
+  return () => {
+    displayPresenceListeners.delete(onChange);
+    bc?.close();
+    window.removeEventListener('storage', onStorage);
+    window.clearInterval(pollTimer);
+  };
+}
+
 export function notifyKasirTabActive(): void {
   if (typeof window === 'undefined') return;
   const now = Date.now();
@@ -188,44 +294,76 @@ export function subscribeKasirPingResponder(onPing: () => void): () => void {
 
 export function openCustomerDisplayWindow(): Window | null {
   if (typeof window === 'undefined') return null;
+  const now = Date.now();
   publishCustomerDisplayState({
     isOpen: true,
     kasirActive: true,
     closeRequestedAt: 0,
   });
   notifyKasirTabActive();
+  try {
+    window.localStorage.setItem(DISPLAY_ALIVE_KEY, String(now));
+  } catch {
+    // ignore
+  }
 
   try {
+    const w = Math.max(800, window.screen?.availWidth || 1080);
+    const h = Math.max(500, window.screen?.availHeight || 660);
     const popup = window.open(
       '/customer-display',
       'rockpizza-customer-display',
-      'width=1080,height=660'
+      `width=${w},height=${h},left=0,top=0`
     );
     if (popup) {
       customerDisplayWindowRef = popup;
     }
+    notifyPresenceListeners();
     return popup;
   } catch {
+    notifyPresenceListeners();
     return null;
   }
 }
 
-export function closeCustomerDisplayWindow(): void {
+export function closeCustomerDisplayWindow(options?: {
+  resetState?: boolean;
+}): void {
   if (typeof window === 'undefined') return;
   const now = Date.now();
 
   try {
-    window.localStorage.removeItem(HEARTBEAT_KEY);
-    window.localStorage.removeItem(UNLOAD_KEY);
+    if (options?.resetState) {
+      window.localStorage.removeItem(HEARTBEAT_KEY);
+      window.localStorage.removeItem(UNLOAD_KEY);
+    }
+    window.localStorage.removeItem(DISPLAY_ALIVE_KEY);
   } catch {
     // ignore storage errors
   }
 
-  publishCustomerDisplayState({
-    isOpen: false,
-    kasirActive: false,
-    closeRequestedAt: now,
-  });
+  if (options?.resetState) {
+    publishCustomerDisplayState({
+      mode: 'BRANDING',
+      customerName: '',
+      items: [],
+      totalItems: 0,
+      totalHarga: 0,
+      qrisIdTransaksi: '',
+      qrisInfoPelanggan: '',
+      qrisTotalHarga: 0,
+      successIdTransaksi: '',
+      successTotalHarga: 0,
+      isOpen: false,
+      kasirActive: false,
+      closeRequestedAt: now,
+    });
+  } else {
+    publishCustomerDisplayState({
+      isOpen: false,
+      closeRequestedAt: now,
+    });
+  }
   postControlMessage('CLOSE', now);
 
   if (customerDisplayWindowRef) {
@@ -238,6 +376,7 @@ export function closeCustomerDisplayWindow(): void {
     }
     customerDisplayWindowRef = null;
   }
+  notifyPresenceListeners();
 }
 
 export function subscribeCustomerDisplayState(

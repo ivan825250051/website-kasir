@@ -1,4 +1,4 @@
-import type { Metadata } from 'next';
+import type { Metadata, Viewport } from 'next';
 import { ThemeProvider } from '@/context/ThemeContext';
 import './globals.css';
 
@@ -10,6 +10,15 @@ export const metadata: Metadata = {
   },
 };
 
+export const viewport: Viewport = {
+  width: 'device-width',
+  initialScale: 1,
+  viewportFit: 'cover',
+  themeColor: '#D9321F',
+};
+
+const themeInitScript = `try{if(window.localStorage.getItem('rockpizza_dark_mode')==='true'){document.documentElement.classList.add('dark');}}catch(e){}`;
+
 export default function RootLayout({
   children,
 }: Readonly<{
@@ -17,7 +26,10 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="id" suppressHydrationWarning>
-      <body className="min-h-screen antialiased">
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
+      </head>
+      <body className="min-h-[100dvh] antialiased">
         <ThemeProvider>{children}</ThemeProvider>
       </body>
     </html>

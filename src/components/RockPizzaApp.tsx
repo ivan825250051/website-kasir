@@ -9,6 +9,7 @@ import {
   closeCustomerDisplayWindow,
   openCustomerDisplayWindow,
 } from '@/lib/customerDisplaySync';
+import { clearQueue as clearVoiceQueue } from '@/lib/voiceService';
 import type { MemberDTO, SessionState } from '@/models/types';
 
 const SESSION_STORAGE_KEY = 'rockpizza_active_session';
@@ -93,8 +94,9 @@ export function RockPizzaApp({ initialIsMobilePhone }: RockPizzaAppProps) {
   }, []);
 
   const handleLogout = async () => {
+    clearVoiceQueue();
     if (session?.role === 'KASIR') {
-      closeCustomerDisplayWindow();
+      closeCustomerDisplayWindow({ resetState: true });
     }
     const kasirUsername = session?.kasir?.username;
     if (kasirUsername) {

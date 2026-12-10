@@ -5,7 +5,6 @@ import {
   MenuSatuan,
   Pelanggan,
   Struk,
-  formatLocalDateTime,
 } from '@/models/domain';
 import type { ItemPesananDTO, MemberDTO, StrukDTO } from '@/models/types';
 import { mapPelangganRow } from './PersonDAO';
@@ -35,6 +34,7 @@ interface ItemPesananDbRow {
 }
 
 export interface SimpanStrukInput {
+  idTransaksi?: string;
   usernameKasir: string;
   isMember: boolean;
   idPelanggan?: string | null;
@@ -49,6 +49,15 @@ export interface SimpanStrukInput {
   }[];
   claimedVoucherCodes?: string[];
 }
+
+const BASE_STRUK_SELECT = `
+  SELECT id_transaksi,
+         to_char(waktu, 'YYYY-MM-DD HH24:MI:SS') AS waktu_str,
+         username_kasir, id_pelanggan, nama_pelanggan,
+         no_meja, is_member, total_harga, poin_didapat,
+         COALESCE(sudah_diambil, false) AS sudah_diambil
+  FROM public.struk
+`;
 
 export class StrukDAO {
   public async ensureSudahDiambilColumn(): Promise<void> {
@@ -68,8 +77,8 @@ export class StrukDAO {
   ): Promise<{ struk: StrukDTO; updatedMember: MemberDTO | null }> {
     await this.ensureSudahDiambilColumn();
 
-    const idTransaksi = `TRX-${Date.now()}`;
-    const waktuFallback = formatLocalDateTime(new Date());
+    const rawId = input.idTransaksi ? String(input.idTransaksi).trim() : '';
+    const idTransaksi = /^TRX-\d+$/.test(rawId) ? rawId : `TRX-${Date.now()}`;
 
     const kasir = new Kasir(input.usernameKasir || 'kasir');
     const cleanIdPel =
@@ -95,29 +104,51 @@ export class StrukDAO {
           ? entry.namaMenu
           : `${entry.namaMenu} (Voucher)`
         : entry.namaMenu;
-      const menu = new MenuSatuan(entry.idMenu, nama, harga, '', entry.isVoucher ? 'Voucher' : '', true);
+      const menu = new MenuSatuan(
+        entry.idMenu,
+        nama,
+        harga,
+        '',
+        entry.isVoucher ? 'Voucher' : '',
+        true
+      );
       return new ItemPesanan(menu, Math.max(1, Math.trunc(entry.jumlah)));
     });
 
-    const strukModel = new Struk(kasir, pelanggan, itemModels, {
-      idTransaksi,
-      waktu: waktuFallback,
-      totalHarga: itemModels.reduce((acc, item) => acc + item.getSubtotal(), 0),
-      poinDidapat:
-        pelanggan.isMember() &&
-        itemModels.reduce((acc, item) => acc + item.getSubtotal(), 0) > 0
-          ? Math.floor(
-              itemModels.reduce((acc, item) => acc + item.getSubtotal(), 0) / 1000
-            )
-          : 0,
-      sudahDiambil: false,
-    });
+    const strukModel = new Struk(
+      kasir,
+      pelanggan,
+      itemModels,
+      undefined,
+      idTransaksi
+    );
 
     const totalHarga = strukModel.getTotalHarga();
     const poinDidapat = strukModel.getPoinDidapat();
     const isMember = strukModel.isPelangganMember();
 
+    const uniqueVouchers = Array.from(
+      new Set(
+        (input.claimedVoucherCodes ?? [])
+          .map((k) => (k ? k.trim().toUpperCase() : ''))
+          .filter(Boolean)
+      )
+    );
+
     const updatedMember = await withTransaction(async (client) => {
+      for (const kode of uniqueVouchers) {
+        const vRes = await client.query(
+          `UPDATE public.voucher SET is_used = true
+           WHERE UPPER(kode_voucher) = UPPER($1) AND COALESCE(is_used, false) = false`,
+          [kode]
+        );
+        if ((vRes.rowCount ?? 0) === 0) {
+          throw new Error(
+            `Voucher ${kode} sudah digunakan atau tidak valid!`
+          );
+        }
+      }
+
       const insertStrukRes = await client.query<{ waktu_str: string }>(
         `INSERT INTO public.struk
            (id_transaksi, waktu, username_kasir, id_pelanggan, nama_pelanggan, no_meja, is_member, total_harga, poin_didapat)
@@ -156,15 +187,6 @@ export class StrukDAO {
         );
       }
 
-      for (const kodeVcr of input.claimedVoucherCodes ?? []) {
-        if (kodeVcr && kodeVcr.trim()) {
-          await client.query(
-            `UPDATE public.voucher SET is_used = true WHERE UPPER(kode_voucher) = UPPER($1)`,
-            [kodeVcr.trim()]
-          );
-        }
-      }
-
       if (isMember) {
         const updMemRes = await client.query<{
           id_pelanggan: string;
@@ -189,21 +211,18 @@ export class StrukDAO {
       return null;
     });
 
+    strukModel.terapkanPoinKePelanggan();
+
     const dto = strukModel.toDTO();
     return { struk: dto, updatedMember };
   }
 
-  public async getAllStruk(): Promise<StrukDTO[]> {
-    await this.ensureSudahDiambilColumn();
-
-    const itemsRes = await query<ItemPesananDbRow>(
-      `SELECT id_transaksi, id_menu, nama_menu, harga_satuan, jumlah, subtotal
-       FROM public.item_pesanan
-       ORDER BY id_item ASC`
-    );
-
+  private async mapStrukRows(
+    strukRows: StrukDbRow[],
+    itemRows: ItemPesananDbRow[]
+  ): Promise<StrukDTO[]> {
     const itemsByTrx = new Map<string, ItemPesanan[]>();
-    for (const row of itemsRes.rows) {
+    for (const row of itemRows) {
       const m = new MenuSatuan(
         row.id_menu,
         row.nama_menu,
@@ -218,17 +237,7 @@ export class StrukDAO {
       itemsByTrx.set(row.id_transaksi, existing);
     }
 
-    const strukRes = await query<StrukDbRow>(`
-      SELECT id_transaksi,
-             to_char(waktu, 'YYYY-MM-DD HH24:MI:SS') AS waktu_str,
-             username_kasir, id_pelanggan, nama_pelanggan,
-             no_meja, is_member, total_harga, poin_didapat,
-             COALESCE(sudah_diambil, false) AS sudah_diambil
-      FROM public.struk
-      ORDER BY waktu DESC
-    `);
-
-    return strukRes.rows.map((row) => {
+    return strukRows.map((row) => {
       const idPelValid =
         row.id_pelanggan &&
         row.id_pelanggan.trim() !== '' &&
@@ -255,10 +264,72 @@ export class StrukDAO {
       });
 
       const dto = struk.toDTO();
-      // Preserve item subtotal accuracy if stored in DB
       dto.daftarPesanan = items.map((it): ItemPesananDTO => it.toDTO());
       return dto;
     });
+  }
+
+  public async getAllStruk(): Promise<StrukDTO[]> {
+    await this.ensureSudahDiambilColumn();
+    const [itemsRes, strukRes] = await Promise.all([
+      query<ItemPesananDbRow>(
+        `SELECT id_transaksi, id_menu, nama_menu, harga_satuan, jumlah, subtotal
+         FROM public.item_pesanan
+         ORDER BY id_item ASC`
+      ),
+      query<StrukDbRow>(`${BASE_STRUK_SELECT} ORDER BY waktu DESC`),
+    ]);
+    return this.mapStrukRows(strukRes.rows, itemsRes.rows);
+  }
+
+  public async getStrukByMember(idPelanggan: string): Promise<StrukDTO[]> {
+    if (!idPelanggan || !idPelanggan.trim()) {
+      return [];
+    }
+    await this.ensureSudahDiambilColumn();
+    const cleanId = idPelanggan.trim();
+    const [itemsRes, strukRes] = await Promise.all([
+      query<ItemPesananDbRow>(
+        `SELECT i.id_transaksi, i.id_menu, i.nama_menu, i.harga_satuan, i.jumlah, i.subtotal
+         FROM public.item_pesanan i
+         JOIN public.struk s ON i.id_transaksi = s.id_transaksi
+         WHERE UPPER(TRIM(COALESCE(s.id_pelanggan, ''))) = UPPER($1)
+         ORDER BY i.id_item ASC`,
+        [cleanId]
+      ),
+      query<StrukDbRow>(
+        `${BASE_STRUK_SELECT}
+         WHERE UPPER(TRIM(COALESCE(id_pelanggan, ''))) = UPPER($1)
+         ORDER BY waktu DESC`,
+        [cleanId]
+      ),
+    ]);
+    return this.mapStrukRows(strukRes.rows, itemsRes.rows);
+  }
+
+  public async getStrukByKasir(usernameKasir: string): Promise<StrukDTO[]> {
+    if (!usernameKasir || !usernameKasir.trim()) {
+      return [];
+    }
+    await this.ensureSudahDiambilColumn();
+    const cleanUser = usernameKasir.trim();
+    const [itemsRes, strukRes] = await Promise.all([
+      query<ItemPesananDbRow>(
+        `SELECT i.id_transaksi, i.id_menu, i.nama_menu, i.harga_satuan, i.jumlah, i.subtotal
+         FROM public.item_pesanan i
+         JOIN public.struk s ON i.id_transaksi = s.id_transaksi
+         WHERE LOWER(TRIM(COALESCE(s.username_kasir, ''))) = LOWER($1)
+         ORDER BY i.id_item ASC`,
+        [cleanUser]
+      ),
+      query<StrukDbRow>(
+        `${BASE_STRUK_SELECT}
+         WHERE LOWER(TRIM(COALESCE(username_kasir, ''))) = LOWER($1)
+         ORDER BY waktu DESC`,
+        [cleanUser]
+      ),
+    ]);
+    return this.mapStrukRows(strukRes.rows, itemsRes.rows);
   }
 
   public async updateSudahDiambil(
@@ -273,9 +344,10 @@ export class StrukDAO {
 
   public async deleteStruk(idTransaksi: string): Promise<void> {
     await withTransaction(async (client) => {
-      await client.query(`DELETE FROM public.item_pesanan WHERE id_transaksi = $1`, [
-        idTransaksi,
-      ]);
+      await client.query(
+        `DELETE FROM public.item_pesanan WHERE id_transaksi = $1`,
+        [idTransaksi]
+      );
       await client.query(`DELETE FROM public.struk WHERE id_transaksi = $1`, [
         idTransaksi,
       ]);

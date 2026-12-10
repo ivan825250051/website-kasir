@@ -281,10 +281,24 @@ export abstract class Menu {
     return this.statusTersedia;
   }
 
+  public isPaket(): boolean {
+    return false;
+  }
+
   public abstract getInfoSpesifik(): string;
   public abstract getTipeMenu(): 'Satuan' | 'Paket';
   public abstract getKodePrefix(): string;
   public abstract getSpesifikValue(): string;
+  public abstract formatSpesifikDisplay(
+    satuanNameMap?: Map<string, string>
+  ): string;
+  public abstract isSpesifikChanged(
+    originalSpesifik?: string | null
+  ): boolean;
+
+  public toString(): string {
+    return `${this.id} - ${this.nama} (Rp${Math.round(this.harga).toLocaleString('id-ID')})`;
+  }
 
   public abstract toDTO(): MenuDTO;
 }
@@ -328,6 +342,15 @@ export class MenuSatuan extends Menu {
     return this.kategori ?? '';
   }
 
+  public formatSpesifikDisplay(): string {
+    return this.kategori ? this.kategori : '-';
+  }
+
+  public isSpesifikChanged(originalSpesifik?: string | null): boolean {
+    const prev = originalSpesifik ?? '';
+    return this.getSpesifikValue() !== prev;
+  }
+
   public toDTO(): MenuDTO {
     return {
       id: this.getId(),
@@ -365,6 +388,10 @@ export class MenuPaket extends Menu {
     this.daftarMenu = daftarMenu;
   }
 
+  public isPaket(): boolean {
+    return true;
+  }
+
   public getInfoSpesifik(): string {
     return `Isi Paket: ${this.daftarMenu}`;
   }
@@ -379,6 +406,26 @@ export class MenuPaket extends Menu {
 
   public getSpesifikValue(): string {
     return this.daftarMenu ?? '';
+  }
+
+  public formatSpesifikDisplay(satuanNameMap?: Map<string, string>): string {
+    if (!this.daftarMenu || !this.daftarMenu.trim()) {
+      return '-';
+    }
+    const parts: string[] = [];
+    for (const code of this.daftarMenu.split(/[;,]/)) {
+      const trimmed = code.trim().toUpperCase();
+      if (trimmed) {
+        const mName = satuanNameMap ? satuanNameMap.get(trimmed) ?? trimmed : trimmed;
+        parts.push(`• ${mName}`);
+      }
+    }
+    return parts.length > 0 ? parts.join('\n') : '-';
+  }
+
+  public isSpesifikChanged(originalSpesifik?: string | null): boolean {
+    const prev = originalSpesifik ?? '';
+    return this.getSpesifikValue().toLowerCase() !== prev.toLowerCase();
   }
 
   public toDTO(): MenuDTO {
@@ -516,6 +563,7 @@ export class Struk {
   private totalHarga = 0;
   private poinDidapat = 0;
   private sudahDiambil = false;
+  private poinDiterapkan = false;
 
   constructor(
     kasir: Kasir,
@@ -527,11 +575,12 @@ export class Struk {
       totalHarga: number;
       poinDidapat: number;
       sudahDiambil?: boolean;
-    }
+    },
+    customIdTransaksi?: string
   ) {
     this.kasir = kasir;
     this.pelanggan = pelanggan;
-    this.daftarPesanan = daftarPesanan ?? [];
+    this.daftarPesanan = [...(daftarPesanan ?? [])];
 
     if (existing) {
       this.idTransaksi = existing.idTransaksi;
@@ -539,10 +588,12 @@ export class Struk {
       this.totalHarga = existing.totalHarga;
       this.poinDidapat = existing.poinDidapat;
       this.sudahDiambil = Boolean(existing.sudahDiambil);
+      this.poinDiterapkan = true;
     } else {
-      this.idTransaksi = `TRX-${Date.now()}`;
+      this.idTransaksi = customIdTransaksi || `TRX-${Date.now()}`;
       this.waktu = formatLocalDateTime(new Date());
       this.sudahDiambil = false;
+      this.poinDiterapkan = false;
       this.calculateTotal();
       this.calculatePoints();
     }
@@ -560,10 +611,20 @@ export class Struk {
   private calculatePoints(): void {
     if (this.isPelangganMember() && this.totalHarga > 0) {
       this.poinDidapat = Math.floor(this.totalHarga / 1000);
-      this.pelanggan.tambahPoin(this.poinDidapat);
     } else {
       this.poinDidapat = 0;
     }
+  }
+
+  public terapkanPoinKePelanggan(): void {
+    if (!this.poinDiterapkan && this.isPelangganMember() && this.poinDidapat > 0) {
+      this.pelanggan.tambahPoin(this.poinDidapat);
+      this.poinDiterapkan = true;
+    }
+  }
+
+  public setSudahDiambil(sudahDiambil: boolean): void {
+    this.sudahDiambil = sudahDiambil;
   }
 
   public isPelangganMember(): boolean {
@@ -634,8 +695,27 @@ export class Struk {
 }
 
 export function formatLocalDateTime(date: Date): string {
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(
-    date.getHours()
-  )}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Jakarta',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: false,
+    }).formatToParts(date);
+    const get = (type: Intl.DateTimeFormatPartTypes) =>
+      parts.find((p) => p.type === type)?.value ?? '00';
+    const hour = get('hour') === '24' ? '00' : get('hour');
+    return `${get('year')}-${get('month')}-${get('day')} ${hour}:${get('minute')}:${get('second')}`;
+  } catch {
+    const pad = (n: number) => String(n).padStart(2, '0');
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(
+      date.getDate()
+    )} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(
+      date.getSeconds()
+    )}`;
+  }
 }

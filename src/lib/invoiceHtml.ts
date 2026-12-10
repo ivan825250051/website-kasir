@@ -1,5 +1,6 @@
+import { formatLocalDateTime } from '@/models/domain';
 import type { StrukDTO } from '@/models/types';
-import { formatNumber } from './format';
+import { SVG_PATHS, formatNumber } from './format';
 
 function escapeHtml(text: string): string {
   return text
@@ -43,6 +44,12 @@ export function buildInvoiceHtml(struk: StrukDTO): string {
         struk.poinDidapat
       )} Poin</span></div>\n`
     : '';
+  const waktuStr =
+    struk.waktu && struk.waktu.trim() !== ''
+      ? struk.waktu
+      : formatLocalDateTime(new Date());
+
+  const printerSvg = `<svg width='16' height='16' viewBox='0 0 24 24' fill='currentColor' aria-hidden='true'><path d='${SVG_PATHS.PRINTER}'/></svg>`;
 
   return `<!DOCTYPE html>
 <html lang='id'>
@@ -53,13 +60,13 @@ export function buildInvoiceHtml(struk: StrukDTO): string {
   <style>
     body { font-family: 'Segoe UI', Tahoma, sans-serif; background: #FAF6F0; color: #2C1810; display: flex; flex-direction: column; align-items: center; padding: 28px 16px; margin: 0; }
     .actions { margin-bottom: 16px; display: flex; gap: 10px; }
-    .btn-print { background: #D9321F; color: #fff; border: none; padding: 10px 20px; border-radius: 8px; font-weight: bold; cursor: pointer; font-size: 14px; }
+    .btn-print { background: #D9321F; color: #fff; border: none; padding: 10px 20px; border-radius: 8px; font-weight: bold; cursor: pointer; font-size: 14px; display: inline-flex; align-items: center; gap: 8px; }
     .invoice-card { background: #fff; width: 100%; max-width: 380px; padding: 24px; border-radius: 14px; border: 1px solid #E4D6C4; box-shadow: 0 4px 20px rgba(61,22,10,0.08); box-sizing: border-box; }
     .brand { text-align: center; border-bottom: 2px dashed #DFCEB8; padding-bottom: 12px; margin-bottom: 12px; }
     .brand h2 { margin: 0; color: #D9321F; letter-spacing: 1px; }
     .brand p { margin: 4px 0 0; font-size: 12px; color: #755B4C; }
-    .meta { font-size: 13px; margin-bottom: 12px; border-bottom: 2px dashed #DFCEB8; padding-bottom: 10px; }
-    .meta div { display: flex; justify-content: space-between; gap: 8px; margin: 4px 0; }
+    .meta { font-size: 13px; margin-bottom: 12px; border-bottom: 1px dashed #DFCEB8; padding-bottom: 10px; }
+    .meta div { display: flex; justify-content: space-between; margin: 4px 0; }
     table { width: 100%; border-collapse: collapse; font-size: 13px; margin-bottom: 12px; }
     th { text-align: left; border-bottom: 1px solid #E4D6C4; padding: 6px 2px; color: #5C3D2E; }
     td { padding: 6px 2px; border-bottom: 1px dashed #F2EAE0; }
@@ -72,7 +79,7 @@ export function buildInvoiceHtml(struk: StrukDTO): string {
 </head>
 <body>
   <div class='actions'>
-    <button class='btn-print' onclick='window.print()'>🖨 Cetak Struk Sekarang</button>
+    <button class='btn-print' onclick='window.print()'>${printerSvg}<span>Cetak Struk Sekarang</span></button>
   </div>
   <div class='invoice-card'>
     <div class='brand'>
@@ -81,7 +88,7 @@ export function buildInvoiceHtml(struk: StrukDTO): string {
     </div>
     <div class='meta'>
       <div><span>ID Transaksi:</span><strong>${escapeHtml(struk.idTransaksi)}</strong></div>
-      <div><span>Waktu:</span><span>${escapeHtml(struk.waktu || '-')}</span></div>
+      <div><span>Waktu:</span><span>${escapeHtml(waktuStr)}</span></div>
       <div><span>Pelanggan:</span><strong>${escapeHtml(struk.formattedPelanggan)}</strong></div>
     </div>
     <table>
@@ -111,15 +118,49 @@ export function openInvoiceInNewTab(struk: StrukDTO): boolean {
 }
 
 export function printReceiptHtml(struk: StrukDTO): boolean {
-  const html = buildInvoiceHtml(struk);
-  const win = window.open('', '_blank', 'width=440,height=660');
-  if (!win) return false;
-  win.document.open();
-  win.document.write(html);
-  win.document.close();
-  win.focus();
-  setTimeout(() => {
-    win.print();
-  }, 250);
-  return true;
+  if (typeof document === 'undefined') return false;
+  try {
+    const html = buildInvoiceHtml(struk);
+    const iframe = document.createElement('iframe');
+    iframe.style.position = 'fixed';
+    iframe.style.right = '0';
+    iframe.style.bottom = '0';
+    iframe.style.width = '0';
+    iframe.style.height = '0';
+    iframe.style.border = '0';
+    iframe.style.opacity = '0';
+    iframe.setAttribute('aria-hidden', 'true');
+
+    const cleanup = () => {
+      try {
+        iframe.remove();
+      } catch {
+        // ignore
+      }
+    };
+
+    iframe.onload = () => {
+      const cw = iframe.contentWindow;
+      if (!cw) {
+        cleanup();
+        return;
+      }
+      cw.onafterprint = cleanup;
+      setTimeout(() => {
+        try {
+          cw.focus();
+          cw.print();
+        } catch {
+          // ignore
+        }
+        setTimeout(cleanup, 60_000);
+      }, 150);
+    };
+
+    iframe.srcdoc = html;
+    document.body.appendChild(iframe);
+    return true;
+  } catch {
+    return false;
+  }
 }

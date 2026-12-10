@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { PersonDAO } from '@/dao/PersonDAO';
+import { PersonDAO, type MemberBatchInputRow } from '@/dao/PersonDAO';
 import { UndoBackupDAO } from '@/dao/UndoBackupDAO';
 
 export const dynamic = 'force-dynamic';
@@ -91,21 +91,11 @@ export async function POST(req: NextRequest) {
   }
 }
 
-interface MemberBatchRow {
-  originalId?: string | null;
-  idPelanggan: string;
-  nama: string;
-  password?: string;
-  noMeja: number;
-  poin: number;
-}
-
 export async function PUT(req: NextRequest) {
   try {
     const body = await req.json();
-    const rows = (body.rows ?? []) as MemberBatchRow[];
+    const rows = (body.rows ?? []) as MemberBatchInputRow[];
 
-    let updatedCount = 0;
     for (const row of rows) {
       const id = String(row.idPelanggan ?? '').trim();
       const nama = String(row.nama ?? '').trim();
@@ -143,34 +133,9 @@ export async function PUT(req: NextRequest) {
           { status: 400 }
         );
       }
-
-      if (isNew) {
-        await personDAO.saveMember({
-          idPelanggan: id,
-          nama,
-          password: pass,
-          noMeja: meja,
-          poin,
-          akumulasiPoin: poin,
-        });
-        updatedCount++;
-      } else {
-        const changed = await personDAO.updateMember(
-          {
-            idPelanggan: id,
-            nama,
-            password: pass,
-            noMeja: meja,
-            poin,
-          },
-          oldId
-        );
-        if (changed) {
-          updatedCount++;
-        }
-      }
     }
 
+    const updatedCount = await personDAO.saveAndUpdateMembers(rows);
     const [members, nextId] = await Promise.all([
       personDAO.getAllMember(),
       personDAO.generateMemberId(),

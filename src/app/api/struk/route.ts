@@ -7,8 +7,20 @@ export const dynamic = 'force-dynamic';
 const strukDAO = new StrukDAO();
 const undoBackupDAO = new UndoBackupDAO();
 
-export async function GET() {
+export async function GET(req: NextRequest) {
   try {
+    const memberId = req.nextUrl.searchParams.get('member');
+    if (memberId !== null) {
+      const strukList = await strukDAO.getStrukByMember(memberId);
+      return NextResponse.json({ strukList });
+    }
+    const kasirUsername = req.nextUrl.searchParams.get('kasir');
+    if (kasirUsername !== null) {
+      const strukList = kasirUsername.trim()
+        ? await strukDAO.getStrukByKasir(kasirUsername)
+        : [];
+      return NextResponse.json({ strukList });
+    }
     const strukList = await strukDAO.getAllStruk();
     return NextResponse.json({ strukList });
   } catch (err) {

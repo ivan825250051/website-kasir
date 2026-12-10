@@ -44,7 +44,8 @@ export function NumberStepper({
     const raw = latestValueRef.current.trim();
     const parsed = raw ? Number.parseInt(raw, 10) : minValue;
     const base = Number.isFinite(parsed) ? parsed : minValue;
-    const next = Math.max(minValue, base + delta);
+    const maxValue = 10 ** maxDigits - 1;
+    const next = Math.min(maxValue, Math.max(minValue, base + delta));
     const nextStr = String(next);
     latestValueRef.current = nextStr;
     onChange(nextStr);

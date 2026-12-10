@@ -1,11 +1,13 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
+import { StatusMessage, type StatusState } from '@/components/ui/Icon';
 import { PasswordInput } from '@/components/ui/PasswordInput';
 import { formatNumber } from '@/lib/format';
 import type { MemberDTO } from '@/models/types';
 
 interface KasirBuatMemberViewProps {
+  isActive?: boolean;
   onShowAlert: (title: string, msg: string) => void;
 }
 
@@ -15,7 +17,8 @@ export function KasirBuatMemberView({ onShowAlert }: KasirBuatMemberViewProps) {
   const [nama, setNama] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
-  const [statusMsg, setStatusMsg] = useState('');
+  const [passwordResetSignal, setPasswordResetSignal] = useState(0);
+  const [status, setStatus] = useState<StatusState | null>(null);
   const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
@@ -85,12 +88,14 @@ export function KasirBuatMemberView({ onShowAlert }: KasirBuatMemberViewProps) {
         throw new Error(data.error || 'Gagal menyimpan member');
       }
 
-      setStatusMsg(
-        `✔ Member ${data.idPelanggan || nextId} (${cleanNama}) berhasil didaftarkan!`
-      );
+      setStatus({
+        kind: 'success',
+        text: `Member ${data.idPelanggan || nextId} (${cleanNama}) berhasil didaftarkan!`,
+      });
       setNama('');
       setPassword('');
       setConfirmPassword('');
+      setPasswordResetSignal((n) => n + 1);
       if (data.members) setMembers(data.members);
       if (data.nextId) setNextId(data.nextId);
     } catch (err) {
@@ -146,6 +151,7 @@ export function KasirBuatMemberView({ onShowAlert }: KasirBuatMemberViewProps) {
             value={password}
             onChange={setPassword}
             placeholder="Masukkan password akun member..."
+            resetSignal={passwordResetSignal}
           />
 
           <label className="text-xs font-bold text-[#5C3D2E] dark:text-[#E3D3C3]">
@@ -155,6 +161,7 @@ export function KasirBuatMemberView({ onShowAlert }: KasirBuatMemberViewProps) {
             value={confirmPassword}
             onChange={setConfirmPassword}
             placeholder="Ulangi password akun member..."
+            resetSignal={passwordResetSignal}
           />
         </div>
 
@@ -164,24 +171,20 @@ export function KasirBuatMemberView({ onShowAlert }: KasirBuatMemberViewProps) {
             disabled={submitting}
             className="rounded-lg bg-[#3F8C35] px-4 py-2 text-xs font-bold text-white transition hover:bg-[#32732A] disabled:opacity-60 dark:bg-[#46993B] dark:hover:bg-[#398030]"
           >
-            {submitting ? 'Menyimpan...' : '+ Daftarkan Member Baru'}
+            + Daftarkan Member Baru
           </button>
           <button
             type="button"
             disabled={loading}
             onClick={() => {
-              setStatusMsg('');
+              setStatus(null);
               void refreshData();
             }}
             className="rounded-lg border border-[#D9C8B4] bg-white px-4 py-2 text-xs font-bold text-[#5C3D2E] transition hover:bg-[#F4ECE1] dark:border-[#4F3E35] dark:bg-[#2B211C] dark:text-[#E8D8C8] dark:hover:bg-[#382B24]"
           >
             Refresh Daftar
           </button>
-          {statusMsg && (
-            <span className="text-[12.5px] font-bold text-[#38802E] dark:text-[#70D465]">
-              {statusMsg}
-            </span>
-          )}
+          <StatusMessage status={status} />
         </div>
       </form>
 
