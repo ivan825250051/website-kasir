@@ -24,6 +24,7 @@ export interface KasirDTO {
   statusLogin: boolean;
   isPengelola: boolean;
   role: 'KASIR' | 'PENGELOLA';
+  sessionToken?: string;
 }
 
 export interface VoucherDTO {

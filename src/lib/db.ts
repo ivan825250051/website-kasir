@@ -9,7 +9,40 @@ function attachPoolListeners(pool: Pool): Pool {
   pool.on('connect', (client) => {
     void client.query("SET TIME ZONE 'Asia/Jakarta'").catch(() => {});
   });
+  pool.on('error', () => {
+    // Prevent idle pool disconnects from crashing requests or leaving poisoned state
+  });
   return pool;
+}
+
+const TRANSIENT_CODES = new Set([
+  'ECONNRESET',
+  'ETIMEDOUT',
+  'EPIPE',
+  '57P01',
+  '57P02',
+  '57P03',
+  '08006',
+  '08003',
+  '08001',
+]);
+
+function isTransientConnectionError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const code = (err as { code?: unknown }).code;
+  if (typeof code === 'string' && TRANSIENT_CODES.has(code)) {
+    return true;
+  }
+  const message =
+    err instanceof Error
+      ? err.message
+      : String((err as { message?: unknown }).message ?? '');
+  return (
+    message.includes('Connection terminated') ||
+    message.includes('terminating connection') ||
+    message.includes('Client has encountered a connection error') ||
+    message.includes('socket hang up')
+  );
 }
 
 function createPool(): Pool {
@@ -22,6 +55,7 @@ function createPool(): Pool {
         idleTimeoutMillis: 20_000,
         connectionTimeoutMillis: 10_000,
         keepAlive: true,
+        allowExitOnIdle: true,
       })
     );
   }
@@ -38,6 +72,7 @@ function createPool(): Pool {
       idleTimeoutMillis: 20_000,
       connectionTimeoutMillis: 10_000,
       keepAlive: true,
+      allowExitOnIdle: true,
     })
   );
 }
@@ -53,28 +88,61 @@ export async function query<T extends QueryResultRow = QueryResultRow>(
   sql: string,
   params: unknown[] = []
 ): Promise<QueryResult<T>> {
-  return getPool().query<T>(sql, params);
+  try {
+    return await getPool().query<T>(sql, params);
+  } catch (err) {
+    if (isTransientConnectionError(err)) {
+      return await getPool().query<T>(sql, params);
+    }
+    throw err;
+  }
 }
 
 export async function withTransaction<T>(
   fn: (client: PoolClient) => Promise<T>
 ): Promise<T> {
-  const client = await getPool().connect();
-  try {
-    await client.query('BEGIN');
-    const result = await fn(client);
-    await client.query('COMMIT');
-    return result;
-  } catch (error) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    let client: PoolClient;
     try {
-      await client.query('ROLLBACK');
-    } catch {
-      // ignore rollback error
+      client = await getPool().connect();
+    } catch (err) {
+      if (attempt === 0 && isTransientConnectionError(err)) {
+        continue;
+      }
+      throw err;
     }
-    throw error;
-  } finally {
-    client.release();
+
+    let began = false;
+    let destroyOnRelease = false;
+    try {
+      try {
+        await client.query('BEGIN');
+        began = true;
+      } catch (err) {
+        if (attempt === 0 && isTransientConnectionError(err)) {
+          destroyOnRelease = true;
+          continue;
+        }
+        throw err;
+      }
+
+      const result = await fn(client);
+      await client.query('COMMIT');
+      return result;
+    } catch (error) {
+      if (began) {
+        try {
+          await client.query('ROLLBACK');
+        } catch {
+          // ignore rollback error
+        }
+      }
+      throw error;
+    } finally {
+      client.release(destroyOnRelease);
+    }
   }
+  throw new Error('Failed to start database transaction');
 }
 
 export function nullableString(value?: string | null): string | null {

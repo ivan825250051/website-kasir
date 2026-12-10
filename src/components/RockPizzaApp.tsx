@@ -93,20 +93,65 @@ export function RockPizzaApp({ initialIsMobilePhone }: RockPizzaAppProps) {
     });
   }, []);
 
+  const handleAdoptKasirToken = useCallback((token: string) => {
+    if (!token) return;
+    setSession((prev) => {
+      if (!prev || !prev.kasir || prev.kasir.sessionToken === token) return prev;
+      const next: SessionState = {
+        ...prev,
+        kasir: { ...prev.kasir, sessionToken: token },
+      };
+      try {
+        window.sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  }, []);
+
   const handleLogout = async () => {
+    const kasirUsername = session?.kasir?.username;
+    const sessionToken = session?.kasir?.sessionToken;
+    const isKasirRole = session?.role === 'KASIR';
+
     clearVoiceQueue();
-    if (session?.role === 'KASIR') {
+    if (isKasirRole) {
       closeCustomerDisplayWindow({ resetState: true });
     }
-    const kasirUsername = session?.kasir?.username;
-    if (kasirUsername) {
-      await fetch('/api/auth/logout', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username: kasirUsername }),
-      }).catch(() => {});
-    }
+
+    // Unmount DashboardShell immediately so heartbeat timers/requests abort cleanly
     persistSession(null);
+
+    if (kasirUsername) {
+      const payload = JSON.stringify({
+        username: kasirUsername,
+        sessionToken,
+        reason: 'logout',
+      });
+      let ok = false;
+      try {
+        const res = await fetch('/api/auth/logout', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: payload,
+          keepalive: true,
+        });
+        ok = res.ok;
+      } catch {
+        ok = false;
+      }
+
+      if (!ok) {
+        await new Promise((resolve) => setTimeout(resolve, 250));
+        await fetch('/api/auth/logout', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: payload,
+          keepalive: true,
+        }).catch(() => {});
+      }
+    }
   };
 
   const showAlert = useCallback((title: string, msg: string) => {
@@ -136,6 +181,7 @@ export function RockPizzaApp({ initialIsMobilePhone }: RockPizzaAppProps) {
         <DashboardShell
           session={session}
           onUpdateMember={handleUpdateMember}
+          onAdoptKasirToken={handleAdoptKasirToken}
           onLogout={() => void handleLogout()}
           onShowAlert={showAlert}
           onOpenDialog={openDialog}

@@ -45,6 +45,7 @@ function ComboSelectInner<T>(
   ref: React.ForwardedRef<HTMLButtonElement>
 ) {
   const [open, setOpen] = useState(false);
+  const [openUpward, setOpenUpward] = useState(false);
   const [activeIndex, setActiveIndex] = useState(-1);
   const [maxHeight, setMaxHeight] = useState(7 * ROW_HEIGHT_DESKTOP);
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -61,6 +62,22 @@ function ComboSelectInner<T>(
     ? fallbackLabel
     : '';
 
+  const ensureItemVisible = (idx: number) => {
+    const list = listRef.current;
+    if (!list || idx < 0) return;
+    const el = list.children[idx] as HTMLElement | undefined;
+    if (!el) return;
+    const elTop = el.offsetTop;
+    const elBottom = elTop + el.offsetHeight;
+    const viewTop = list.scrollTop;
+    const viewBottom = viewTop + list.clientHeight;
+    if (elTop < viewTop) {
+      list.scrollTop = elTop;
+    } else if (elBottom > viewBottom) {
+      list.scrollTop = elBottom - list.clientHeight;
+    }
+  };
+
   useEffect(() => {
     if (!open) return;
     const onDocPointer = (e: PointerEvent) => {
@@ -75,26 +92,42 @@ function ComboSelectInner<T>(
   useLayoutEffect(() => {
     if (!open || !buttonRef.current) return;
     const rect = buttonRef.current.getBoundingClientRect();
+    const scrollRootRect = buttonRef.current
+      .closest('[data-rp-scroll-root]')
+      ?.getBoundingClientRect();
+    const boundsTop = scrollRootRect ? scrollRootRect.top : 0;
+    const boundsBottom = scrollRootRect
+      ? Math.min(scrollRootRect.bottom, window.innerHeight)
+      : window.innerHeight;
+
     const rowH =
       window.matchMedia && window.matchMedia('(max-width: 767px)').matches
         ? 40
         : ROW_HEIGHT_DESKTOP;
-    const available = window.innerHeight - rect.bottom - 24;
-    const rows = Math.max(2, Math.min(7, Math.floor(available / rowH)));
-    setMaxHeight(rows * rowH);
+    const spaceBelow = boundsBottom - rect.bottom - 12;
+    const spaceAbove = rect.top - boundsTop - 12;
+    const shouldOpenUp = spaceBelow < 160 && spaceAbove > spaceBelow;
+    const usable = shouldOpenUp ? spaceAbove : spaceBelow;
+    const rowsHeight = Math.floor(usable / rowH) * rowH || 120;
+    const computedMax = Math.max(120, Math.min(7 * rowH, rowsHeight));
+
+    setOpenUpward(shouldOpenUp);
+    setMaxHeight(computedMax);
   }, [open]);
 
   useEffect(() => {
     if (!open) return;
     const idx = options.findIndex((o) => o.value === value);
     setActiveIndex(idx);
-  }, [open, options, value]);
-
-  useEffect(() => {
-    if (!open || activeIndex < 0 || !listRef.current) return;
-    const el = listRef.current.children[activeIndex] as HTMLElement | undefined;
-    el?.scrollIntoView({ block: 'nearest' });
-  }, [open, activeIndex]);
+    const rafId = window.requestAnimationFrame(() => {
+      if (idx >= 0) {
+        ensureItemVisible(idx);
+      }
+    });
+    return () => window.cancelAnimationFrame(rafId);
+    // Scroll active item into view only when dropdown opens, never on hover
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
 
   const move = (dir: 1 | -1) => {
     if (options.length === 0) return;
@@ -104,6 +137,7 @@ function ComboSelectInner<T>(
       if (!options[idx].disabled) break;
     }
     setActiveIndex(idx);
+    ensureItemVisible(idx);
   };
 
   const commit = (idx: number) => {
@@ -174,7 +208,9 @@ function ComboSelectInner<T>(
           ref={listRef}
           role="listbox"
           style={{ maxHeight }}
-          className="absolute left-0 top-full z-40 mt-1 min-w-full max-w-[min(90vw,520px)] overflow-y-auto rounded-lg border border-[#D9C8B4] bg-white py-1 shadow-xl dark:border-[#4D3C33] dark:bg-[#2D231E]"
+          className={`absolute left-0 z-40 min-w-full max-w-[min(90vw,520px)] touch-pan-y overscroll-contain overflow-y-auto rounded-lg border border-[#D9C8B4] bg-white py-1 shadow-xl [-webkit-overflow-scrolling:touch] dark:border-[#4D3C33] dark:bg-[#2D231E] ${
+            openUpward ? 'bottom-full mb-1' : 'top-full mt-1'
+          }`}
         >
           {options.length === 0 && (
             <li className="px-3 py-2 text-[13px] text-[#9A8272]">
@@ -187,10 +223,10 @@ function ComboSelectInner<T>(
               role="option"
               aria-selected={opt.value === value}
               aria-disabled={opt.disabled}
-              onPointerDown={(e) => {
-                e.preventDefault();
-                commit(idx);
+              onMouseDown={(e) => {
+                if (e.button === 0) e.preventDefault();
               }}
+              onClick={() => commit(idx)}
               onMouseEnter={() => setActiveIndex(idx)}
               className={`flex min-h-[40px] cursor-pointer items-center px-3 py-1.5 text-[13px] md:min-h-[36px] ${
                 opt.disabled

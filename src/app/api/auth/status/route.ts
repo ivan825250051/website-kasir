@@ -9,11 +9,19 @@ export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
     const username = String(body.username ?? '').trim();
-    const online = Boolean(body.online);
-    if (username) {
-      await personDAO.updateStatusLoginKasir(username, online);
+    const sessionToken = body.sessionToken
+      ? String(body.sessionToken).trim()
+      : undefined;
+    const online = body.online !== false;
+    if (!username) {
+      return NextResponse.json({ ok: true, active: false });
     }
-    return NextResponse.json({ ok: true });
+    const res = await personDAO.heartbeatKasirSession(
+      username,
+      sessionToken,
+      online
+    );
+    return NextResponse.json({ ok: true, ...res });
   } catch {
     return NextResponse.json({ ok: false }, { status: 500 });
   }

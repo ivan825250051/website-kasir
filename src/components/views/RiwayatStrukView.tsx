@@ -242,58 +242,84 @@ export function RiwayatStrukView({
 
     if (isMember) {
       return (
-        <div
-          key={s.idTransaksi}
-          className="flex flex-col gap-2.5 rounded-[10px] border border-[#E7DACA] bg-white p-3 transition hover:border-[#E08236] hover:bg-[#FFFBF5] dark:border-[#3D2F27] dark:bg-[#241C18] dark:hover:bg-[#2B211C] lg:grid lg:grid-cols-[165px_140px_155px_120px_1fr_120px_125px] lg:items-stretch lg:gap-2.5"
-        >
-          <div className="grid grid-cols-2 gap-2 lg:contents">
-            <div>
-              <span className="mb-0.5 block text-[10px] font-bold uppercase text-[#7D6252] dark:text-[#BFA999] lg:hidden">
-                ID Transaksi
+        <React.Fragment key={s.idTransaksi}>
+          {/* Mobile Card */}
+          <div className="flex flex-col gap-2.5 rounded-xl border border-[#E7DACA] bg-white p-3.5 shadow-sm dark:border-[#3D2F27] dark:bg-[#241C18] lg:hidden">
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-[13.5px] font-bold tracking-tight text-[#2C1810] dark:text-[#FAF3EA]">
+                  {s.idTransaksi}
+                </div>
+                <div className="mt-0.5 text-[11.5px] text-[#7D6252] dark:text-[#BFA999]">
+                  {s.waktu}
+                </div>
+              </div>
+              <span
+                className={`shrink-0 rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${
+                  s.sudahDiambil
+                    ? 'border-[#B9DFB3] bg-[#E6F4E3] text-[#2E7326] dark:border-[#33612D] dark:bg-[#1D351A] dark:text-[#7FE075]'
+                    : 'border-[#F5B7B1] bg-[#FDECEA] text-[#C92A18] dark:border-[#6E302A] dark:bg-[#3D1C19] dark:text-[#FF8E82]'
+                }`}
+              >
+                {s.sudahDiambil ? 'Sudah Diambil' : 'Belum Diambil'}
               </span>
-              <div className="rp-readonly flex h-full items-center break-all text-xs">
-                {s.idTransaksi}
+            </div>
+
+            <div className="grid grid-cols-[1fr_auto] items-center gap-3 border-y border-[#EFE5D8] py-2 dark:border-[#352922]">
+              <div className="min-w-0">
+                <span className="block text-[10px] font-bold uppercase tracking-wide text-[#7D6252] dark:text-[#BFA999]">
+                  Pelanggan &amp; Meja
+                </span>
+                <span className="block truncate text-[13px] font-bold text-[#2C1810] dark:text-[#FAF3EA]">
+                  {s.formattedPelanggan}
+                </span>
+              </div>
+              <div className="shrink-0 text-right">
+                <span className="block text-[10px] font-bold uppercase tracking-wide text-[#7D6252] dark:text-[#BFA999]">
+                  Total Bayar
+                </span>
+                <span className="block text-[14px] font-extrabold text-[#2E7326] dark:text-[#7FE075]">
+                  {formatRupiah(s.totalHarga)}
+                </span>
               </div>
             </div>
-            <div>
-              <span className="mb-0.5 block text-[10px] font-bold uppercase text-[#7D6252] dark:text-[#BFA999] lg:hidden">
-                Waktu
+
+            <div className="rounded-lg border border-[#EADCCB] bg-[#FAF4EC] px-3 py-2 dark:border-[#3D2F27] dark:bg-[#2B221D]">
+              <span className="mb-1 block text-[10px] font-bold uppercase tracking-wide text-[#7D6252] dark:text-[#BFA999]">
+                Rincian Pesanan
               </span>
-              <div className="rp-readonly flex h-full items-center justify-center text-center text-xs">
-                {s.waktu}
+              <div className="whitespace-pre-line break-words text-[12.5px] font-semibold leading-relaxed text-[#4A2516] dark:text-[#F2E2D0]">
+                {bullets}
               </div>
             </div>
+
+            <button
+              type="button"
+              onClick={() => setReceiptTarget(s)}
+              className="inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-lg border border-[#F2C794] bg-[#FFF4E4] px-3 py-2 text-xs font-bold text-[#A84A10] transition hover:border-[#E08236] hover:bg-[#FCE6C9] dark:border-[#6B4828] dark:bg-[#3A281A] dark:text-[#F7C644]"
+            >
+              <Icon name="PRINTER" className="h-3.5 w-3.5" />
+              <span>Lihat &amp; Cetak</span>
+            </button>
           </div>
 
-          <div className="grid grid-cols-2 gap-2 lg:contents">
-            <div>
-              <span className="mb-0.5 block text-[10px] font-bold uppercase text-[#7D6252] dark:text-[#BFA999] lg:hidden">
-                Pelanggan
-              </span>
-              <div className="rp-readonly flex h-full items-center break-words text-xs">
-                {s.formattedPelanggan}
-              </div>
+          {/* Desktop Row */}
+          <div className="hidden rounded-[10px] border border-[#E7DACA] bg-white p-3 transition hover:border-[#E08236] hover:bg-[#FFFBF5] dark:border-[#3D2F27] dark:bg-[#241C18] dark:hover:bg-[#2B211C] lg:grid lg:grid-cols-[165px_140px_155px_120px_1fr_120px_125px] lg:items-stretch lg:gap-2.5">
+            <div className="rp-readonly flex h-full items-center break-all text-xs">
+              {s.idTransaksi}
             </div>
-            <div>
-              <span className="mb-0.5 block text-[10px] font-bold uppercase text-[#7D6252] dark:text-[#BFA999] lg:hidden">
-                Total Bayar
-              </span>
-              <div className="flex h-full items-center justify-center rounded-[7px] border border-[#B9DFB3] bg-[#E6F4E3] px-2.5 py-1.5 text-center text-xs font-bold text-[#2E7326] dark:border-[#33612D] dark:bg-[#1D351A] dark:text-[#7FE075]">
-                {formatRupiah(s.totalHarga)}
-              </div>
+            <div className="rp-readonly flex h-full items-center justify-center text-center text-xs">
+              {s.waktu}
             </div>
-          </div>
-
-          <div>
-            <span className="mb-0.5 block text-[10px] font-bold uppercase text-[#7D6252] dark:text-[#BFA999] lg:hidden">
-              Rincian Pesanan
-            </span>
+            <div className="rp-readonly flex h-full items-center break-words text-xs">
+              {s.formattedPelanggan}
+            </div>
+            <div className="flex h-full items-center justify-center rounded-[7px] border border-[#B9DFB3] bg-[#E6F4E3] px-2.5 py-1.5 text-center text-xs font-bold text-[#2E7326] dark:border-[#33612D] dark:bg-[#1D351A] dark:text-[#7FE075]">
+              {formatRupiah(s.totalHarga)}
+            </div>
             <div className="rp-readonly flex h-full items-center whitespace-pre-line break-words text-xs">
               {bullets}
             </div>
-          </div>
-
-          <div className="grid grid-cols-2 gap-2 lg:contents">
             <button
               type="button"
               onClick={() => setReceiptTarget(s)}
@@ -312,7 +338,7 @@ export function RiwayatStrukView({
               {s.sudahDiambil ? 'Sudah Diambil' : 'Belum Diambil'}
             </div>
           </div>
-        </div>
+        </React.Fragment>
       );
     }
 
@@ -443,7 +469,7 @@ export function RiwayatStrukView({
   };
 
   return (
-    <div className="flex h-full flex-col gap-3 p-4 sm:p-5">
+    <div className="flex flex-col gap-3 p-4 pb-6 sm:p-5 lg:h-full">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="text-lg font-bold text-[#2C1810] dark:text-[#FAF3EA]">
@@ -520,9 +546,9 @@ export function RiwayatStrukView({
         </div>
       )}
 
-      <div className="flex-1 overflow-y-auto rounded-xl border border-[#E3D4C1] bg-[#F6EFE6] p-2.5 dark:border-[#3A2C25] dark:bg-[#1B1512]">
+      <div className="lg:flex-1 lg:overflow-y-auto lg:rounded-xl lg:border lg:border-[#E3D4C1] lg:bg-[#F6EFE6] lg:p-2.5 lg:dark:border-[#3A2C25] lg:dark:bg-[#1B1512]">
         {filtered.length === 0 ? (
-          <div className="p-6 text-center text-[13px] text-[#7D6252] dark:text-[#BFA999]">
+          <div className="rounded-xl border border-[#E3D4C1] bg-white p-6 text-center text-[13px] text-[#7D6252] dark:border-[#3A2C25] dark:bg-[#241C18] dark:text-[#BFA999] lg:border-0 lg:bg-transparent lg:dark:bg-transparent">
             {isPengelola
               ? 'Tidak ada data transaksi kasir yang ditemukan'
               : isMember
@@ -558,7 +584,9 @@ export function RiwayatStrukView({
             })}
           </div>
         ) : (
-          <div className="flex flex-col gap-2">{filtered.map(renderRow)}</div>
+          <div className="flex flex-col gap-2.5 lg:gap-2">
+            {filtered.map(renderRow)}
+          </div>
         )}
       </div>
 

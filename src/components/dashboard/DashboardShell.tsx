@@ -44,6 +44,7 @@ interface NavTab {
 interface DashboardShellProps {
   session: SessionState;
   onUpdateMember: (updated: MemberDTO) => void;
+  onAdoptKasirToken?: (token: string) => void;
   onLogout: () => void;
   onShowAlert: (title: string, msg: string) => void;
   onOpenDialog: (config: DialogConfig) => void;
@@ -52,6 +53,7 @@ interface DashboardShellProps {
 export function DashboardShell({
   session,
   onUpdateMember,
+  onAdoptKasirToken,
   onLogout,
   onShowAlert,
   onOpenDialog,
@@ -85,35 +87,107 @@ export function DashboardShell({
     setActiveTab(null);
   }, [session.role]);
 
-  // Keep Kasir online status accurate across page load & tab close
+  // Keep Kasir/Pengelola online status & heartbeat lease synced across load, idle & tab close
   useEffect(() => {
     const kasirUsername = session.kasir?.username;
+    const sessionToken = session.kasir?.sessionToken;
     if (!kasirUsername) return;
 
-    void fetch('/api/auth/status', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username: kasirUsername, online: true }),
-    }).catch(() => {});
+    let disposed = false;
+    const controller = new AbortController();
+    const unloadSentRef = { current: false };
 
-    const sendOfflineBeacon = () => {
+    const sendHeartbeat = () => {
+      if (disposed) return;
+      void fetch('/api/auth/status', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username: kasirUsername,
+          sessionToken,
+          online: true,
+        }),
+        signal: controller.signal,
+      })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data: { active?: boolean; sessionToken?: string } | null) => {
+          if (
+            !disposed &&
+            data?.active &&
+            data.sessionToken &&
+            data.sessionToken !== sessionToken
+          ) {
+            onAdoptKasirToken?.(data.sessionToken);
+          }
+        })
+        .catch(() => {});
+    };
+
+    sendHeartbeat();
+    const reassertTimer = window.setTimeout(sendHeartbeat, 1500);
+    const heartbeatInterval = window.setInterval(sendHeartbeat, 15_000);
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        sendHeartbeat();
+      }
+    };
+    const handleOnline = () => {
+      sendHeartbeat();
+    };
+
+    const sendOfflineUnload = () => {
+      if (unloadSentRef.current) return;
+      unloadSentRef.current = true;
+      const payload = JSON.stringify({
+        username: kasirUsername,
+        sessionToken,
+        reason: 'unload',
+      });
+      let beaconSent = false;
       try {
         if (navigator.sendBeacon) {
-          navigator.sendBeacon(
+          beaconSent = navigator.sendBeacon(
             '/api/auth/logout',
-            JSON.stringify({ username: kasirUsername })
+            new Blob([payload], { type: 'application/json' })
           );
         }
       } catch {
-        // ignore beacon errors
+        beaconSent = false;
+      }
+      if (!beaconSent) {
+        void fetch('/api/auth/logout', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: payload,
+          keepalive: true,
+        }).catch(() => {});
       }
     };
 
-    window.addEventListener('pagehide', sendOfflineBeacon);
-    return () => {
-      window.removeEventListener('pagehide', sendOfflineBeacon);
+    const handlePageShow = () => {
+      unloadSentRef.current = false;
+      sendHeartbeat();
     };
-  }, [session.kasir?.username]);
+
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('beforeunload', sendOfflineUnload);
+    window.addEventListener('pagehide', sendOfflineUnload);
+    window.addEventListener('pageshow', handlePageShow);
+
+    return () => {
+      disposed = true;
+      controller.abort();
+      window.clearTimeout(reassertTimer);
+      window.clearInterval(heartbeatInterval);
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('beforeunload', sendOfflineUnload);
+      window.removeEventListener('pagehide', sendOfflineUnload);
+      window.removeEventListener('pageshow', handlePageShow);
+    };
+  }, [session.kasir?.username, session.kasir?.sessionToken, onAdoptKasirToken]);
 
   // Broadcast Kasir tab lifecycle & respond to Customer Display pings
   useEffect(() => {
@@ -262,7 +336,10 @@ export function DashboardShell({
       </aside>
 
       {/* Main Content (Cached views hidden with CSS so tab switches never wipe edits/cart/undo) */}
-      <main className="flex-1 overflow-y-auto bg-[#FAF6F0] pb-[calc(68px+env(safe-area-inset-bottom))] pt-1 dark:bg-[#16110F] md:pb-0">
+      <main
+        data-rp-scroll-root="true"
+        className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain bg-[#FAF6F0] pt-1 dark:bg-[#16110F]"
+      >
         {activeTab === null && (
           <div className="flex min-h-full items-center justify-center p-6">
             <div className="flex max-w-[560px] flex-col items-center gap-4 p-4 text-center sm:p-6">
@@ -296,7 +373,7 @@ export function DashboardShell({
 
         {session.role === 'MEMBER' && session.member && (
           <>
-            <div className={activeTab === 'TUKAR_POIN' ? 'h-full' : 'hidden'}>
+            <div className={activeTab === 'TUKAR_POIN' ? 'min-h-full' : 'hidden'}>
               <MemberTukarPoinView
                 member={session.member}
                 isActive={activeTab === 'TUKAR_POIN'}
@@ -304,14 +381,22 @@ export function DashboardShell({
                 onShowAlert={onShowAlert}
               />
             </div>
-            <div className={activeTab === 'RIWAYAT_VOUCHER' ? 'h-full' : 'hidden'}>
+            <div
+              className={
+                activeTab === 'RIWAYAT_VOUCHER' ? 'block md:h-full' : 'hidden'
+              }
+            >
               <MemberRiwayatVoucherView
                 member={session.member}
                 isActive={activeTab === 'RIWAYAT_VOUCHER'}
                 onShowAlert={onShowAlert}
               />
             </div>
-            <div className={activeTab === 'RIWAYAT_MEMBER' ? 'h-full' : 'hidden'}>
+            <div
+              className={
+                activeTab === 'RIWAYAT_MEMBER' ? 'block lg:h-full' : 'hidden'
+              }
+            >
               <RiwayatStrukView
                 mode="RIWAYAT_MEMBER"
                 isActive={activeTab === 'RIWAYAT_MEMBER'}
@@ -321,7 +406,11 @@ export function DashboardShell({
                 onOpenDialog={onOpenDialog}
               />
             </div>
-            <div className={activeTab === 'DAFTAR_MENU' ? 'h-full' : 'hidden'}>
+            <div
+              className={
+                activeTab === 'DAFTAR_MENU' ? 'block lg:h-full' : 'hidden'
+              }
+            >
               <DaftarMenuCatalogView
                 isActive={activeTab === 'DAFTAR_MENU'}
                 onShowAlert={onShowAlert}
@@ -332,14 +421,22 @@ export function DashboardShell({
 
         {session.role === 'KASIR' && session.kasir && (
           <>
-            <div className={activeTab === 'TRANSAKSI_KASIR' ? 'h-full' : 'hidden'}>
+            <div
+              className={
+                activeTab === 'TRANSAKSI_KASIR' ? 'block lg:h-full' : 'hidden'
+              }
+            >
               <KasirTransaksiView
                 kasir={session.kasir}
                 isActive={activeTab === 'TRANSAKSI_KASIR'}
                 onShowAlert={onShowAlert}
               />
             </div>
-            <div className={activeTab === 'RIWAYAT_STRUK' ? 'h-full' : 'hidden'}>
+            <div
+              className={
+                activeTab === 'RIWAYAT_STRUK' ? 'block lg:h-full' : 'hidden'
+              }
+            >
               <RiwayatStrukView
                 mode="RIWAYAT"
                 isActive={activeTab === 'RIWAYAT_STRUK'}
@@ -349,13 +446,17 @@ export function DashboardShell({
                 onOpenDialog={onOpenDialog}
               />
             </div>
-            <div className={activeTab === 'BUAT_MEMBER' ? 'h-full' : 'hidden'}>
+            <div className={activeTab === 'BUAT_MEMBER' ? 'min-h-full' : 'hidden'}>
               <KasirBuatMemberView
                 isActive={activeTab === 'BUAT_MEMBER'}
                 onShowAlert={onShowAlert}
               />
             </div>
-            <div className={activeTab === 'DAFTAR_MENU' ? 'h-full' : 'hidden'}>
+            <div
+              className={
+                activeTab === 'DAFTAR_MENU' ? 'block lg:h-full' : 'hidden'
+              }
+            >
               <DaftarMenuCatalogView
                 isActive={activeTab === 'DAFTAR_MENU'}
                 onShowAlert={onShowAlert}
@@ -366,14 +467,22 @@ export function DashboardShell({
 
         {session.role === 'PENGELOLA' && (
           <>
-            <div className={activeTab === 'KELOLA_MENU' ? 'h-full' : 'hidden'}>
+            <div
+              className={
+                activeTab === 'KELOLA_MENU' ? 'block lg:h-full' : 'hidden'
+              }
+            >
               <PengelolaMenuView
                 isActive={activeTab === 'KELOLA_MENU'}
                 onShowAlert={onShowAlert}
                 onOpenDialog={onOpenDialog}
               />
             </div>
-            <div className={activeTab === 'KELOLA_MEMBER' ? 'h-full' : 'hidden'}>
+            <div
+              className={
+                activeTab === 'KELOLA_MEMBER' ? 'block md:h-full' : 'hidden'
+              }
+            >
               <PengelolaPersonView
                 key="kelola-member"
                 isKasirMode={false}
@@ -382,7 +491,11 @@ export function DashboardShell({
                 onOpenDialog={onOpenDialog}
               />
             </div>
-            <div className={activeTab === 'KELOLA_KASIR' ? 'h-full' : 'hidden'}>
+            <div
+              className={
+                activeTab === 'KELOLA_KASIR' ? 'block md:h-full' : 'hidden'
+              }
+            >
               <PengelolaPersonView
                 key="kelola-kasir"
                 isKasirMode={true}
@@ -391,14 +504,22 @@ export function DashboardShell({
                 onOpenDialog={onOpenDialog}
               />
             </div>
-            <div className={activeTab === 'KELOLA_VOUCHER' ? 'h-full' : 'hidden'}>
+            <div
+              className={
+                activeTab === 'KELOLA_VOUCHER' ? 'block md:h-full' : 'hidden'
+              }
+            >
               <PengelolaVoucherView
                 isActive={activeTab === 'KELOLA_VOUCHER'}
                 onShowAlert={onShowAlert}
                 onOpenDialog={onOpenDialog}
               />
             </div>
-            <div className={activeTab === 'KELOLA_TRANSAKSI' ? 'h-full' : 'hidden'}>
+            <div
+              className={
+                activeTab === 'KELOLA_TRANSAKSI' ? 'block lg:h-full' : 'hidden'
+              }
+            >
               <RiwayatStrukView
                 mode="KELOLA_TRANSAKSI"
                 isActive={activeTab === 'KELOLA_TRANSAKSI'}
@@ -418,7 +539,7 @@ export function DashboardShell({
         style={{
           gridTemplateColumns: `repeat(${tabs.length}, minmax(0, 1fr))`,
         }}
-        className="fixed inset-x-0 bottom-0 z-30 grid border-t border-[#E4D6C4] bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-sm dark:border-[#3D2F27] dark:bg-[#211A16]/95 md:hidden"
+        className="z-30 grid shrink-0 border-t border-[#E4D6C4] bg-white pb-[env(safe-area-inset-bottom)] shadow-[0_-2px_10px_rgba(61,22,10,0.05)] dark:border-[#3D2F27] dark:bg-[#211A16] md:hidden"
       >
         {tabs.map((tab) => {
           const isActive = activeTab === tab.id;
