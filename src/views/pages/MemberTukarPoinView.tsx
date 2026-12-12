@@ -133,7 +133,7 @@ export function MemberTukarPoinView({
   };
 
   return (
-    <div className="flex flex-col gap-4 p-4 pb-7 sm:p-6">
+    <div className="flex flex-col gap-3 p-4 pb-7 sm:p-6 md:gap-4">
       <div>
         <h1 className="text-lg font-bold text-[#2C1810] dark:text-[#FAF3EA]">
           TUKAR POIN
@@ -143,30 +143,30 @@ export function MemberTukarPoinView({
         </p>
       </div>
 
-      <div className="grid grid-cols-1 gap-4 md:max-w-[772px] md:grid-cols-3">
-        <div className="rp-card flex flex-col justify-center gap-1.5 p-4">
-          <span className="text-[11px] font-bold text-[#7D6252] dark:text-[#BFA999]">
+      <div className="grid grid-cols-2 gap-2.5 md:max-w-[772px] md:grid-cols-3 md:gap-4">
+        <div className="rp-card col-span-2 flex flex-col justify-center gap-1 px-3.5 py-3 md:col-span-1 md:gap-1.5 md:p-4">
+          <span className="text-[10px] font-bold text-[#7D6252] dark:text-[#BFA999] md:text-[11px]">
             ID &amp; NAMA MEMBER
           </span>
-          <span className="text-base font-bold text-[#2C1810] dark:text-[#FAF3EA]">
+          <span className="break-words text-[15px] font-bold text-[#2C1810] dark:text-[#FAF3EA] md:text-base">
             {member.idPelanggan} - {member.nama}
           </span>
         </div>
 
-        <div className="rounded-[14px] bg-gradient-to-br from-[#D9321F] to-[#9E1F11] p-4 shadow-[0_6px_16px_rgba(217,50,31,0.24)]">
-          <span className="block text-[11px] font-bold text-[#FDE3A7]">
+        <div className="flex min-w-0 flex-col justify-center rounded-[14px] bg-gradient-to-br from-[#D9321F] to-[#9E1F11] px-3 py-3 shadow-[0_6px_16px_rgba(217,50,31,0.24)] md:p-4">
+          <span className="block text-[10px] font-bold leading-tight text-[#FDE3A7] md:text-[11px]">
             POIN AKTIF ANDA
           </span>
-          <span className="mt-1 block text-[22px] font-bold text-white">
+          <span className="mt-1 block break-words text-[15px] font-bold leading-snug text-white sm:text-lg md:text-[22px]">
             {formatNumber(poinDimiliki)} Poin
           </span>
         </div>
 
-        <div className="rp-card flex flex-col justify-center gap-1.5 p-4">
-          <span className="text-[11px] font-bold text-[#7D6252] dark:text-[#BFA999]">
+        <div className="rp-card flex min-w-0 flex-col justify-center gap-1 px-3 py-3 md:gap-1.5 md:p-4">
+          <span className="text-[10px] font-bold leading-tight text-[#7D6252] dark:text-[#BFA999] md:text-[11px]">
             TOTAL AKUMULASI POIN
           </span>
-          <span className="text-lg font-bold text-[#2C1810] dark:text-[#FAF3EA]">
+          <span className="break-words text-[15px] font-bold leading-snug text-[#2C1810] dark:text-[#FAF3EA] sm:text-lg md:text-lg">
             {formatNumber(member.akumulasiPoin)} Poin
           </span>
         </div>
